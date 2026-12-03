@@ -1,43 +1,50 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
+  Box,
   Button,
-  Chip,
-  FormControl,
-  InputLabel,
+  GlobalStyles,
   MenuItem,
-  Select,
+  Paper,
+  Stack,
   TextField,
   Tooltip,
+  Typography,
 } from "@mui/material";
 
-import { GridActionsCellItem } from "@mui/x-data-grid";
+import { DataGrid, GridActionsCellItem, GridToolbar } from "@mui/x-data-grid";
 
 import axios from "axios";
 
 import EditNoteIcon from "@mui/icons-material/EditNote";
 import HourglassTopIcon from "@mui/icons-material/HourglassTop";
 import PersonAddAltOutlinedIcon from "@mui/icons-material/PersonAddAltOutlined";
-
-import AppDataGrid from "../../common/AppDataGrid";
-import PageHeader from "../../common/PageHeader";
-import PageToolbarCard from "../../common/PageToolbarCard";
-
-import {
-  fieldWidths,
-  toolbarButtonSx,
-  toolbarFieldSx,
-} from "../../common/formStyles";
+import StorefrontOutlinedIcon from "@mui/icons-material/StorefrontOutlined";
+import ListAltOutlinedIcon from "@mui/icons-material/ListAltOutlined";
+import RefreshIcon from "@mui/icons-material/Refresh";
+import RestartAltIcon from "@mui/icons-material/RestartAlt";
+import SearchIcon from "@mui/icons-material/Search";
 
 import {
   swalInfo,
   swalSuccess,
+  swalWarning,
 } from "../../../helpers/sweetAlert";
 
 import { handleApiError } from "../../../helpers/apiErrorHandler";
 
 import ProveedorModal from "./components/ProveedorModal";
 import InventariosMRPModal from "./components/InventariosMRPModal";
+import {
+  ActivoChip,
+  BTN_SX,
+  GRID_HEIGHT,
+  LOCALE_TEXT_GRID,
+  PAGE_SIZE_OPTIONS,
+  PAGINACION_INICIAL,
+  SectionCard,
+  gridSx,
+} from "./components/proveedoresUI";
 
 const ProveedoresTable = () => {
   const apiUrl =
@@ -88,7 +95,30 @@ const ProveedoresTable = () => {
         response.data &&
         Array.isArray(response.data)
       ) {
-        setRows(response.data);
+        // Ids repetidos o vacíos mezclan filas y opciones: avisar.
+        const conteo = new Map();
+        response.data.forEach((p) => {
+          const k = String(p.id_proveedor ?? "");
+          conteo.set(k, (conteo.get(k) || 0) + 1);
+        });
+        const idsMal = [...conteo.entries()].filter(
+          ([k, n]) => n > 1 || k === "" || k === "0",
+        );
+        if (idsMal.length > 0) {
+          swalWarning(
+            "Proveedores con id repetido o vacío",
+            `Revisa estos ids en la tabla proveedores: ${idsMal
+              .map(([k, n]) => `${k || "(vacío)"} ×${n}`)
+              .join(", ")}. Mientras no se corrijan, editar uno puede afectar a otro.`,
+          );
+        }
+
+        setRows(
+          response.data.map((p, i) => ({
+            ...p,
+            __rowKey: `${p.id_proveedor ?? "sin-id"}-${i}`,
+          })),
+        );
 
         if (response.data.length === 0) {
           swalInfo(
@@ -301,9 +331,9 @@ const ProveedoresTable = () => {
       const matchesStatus =
         statusFilter === "todos" ||
         (statusFilter === "activos" &&
-          row.estado === 1) ||
+          Number(row.estado) === 1) ||
         (statusFilter === "inactivos" &&
-          row.estado === 0);
+          Number(row.estado) !== 1);
 
       return matchesSearch && matchesStatus;
     });
@@ -318,13 +348,20 @@ const ProveedoresTable = () => {
       {
         field: "id_proveedor",
         headerName: "Folio",
-        width: 90,
+        width: 80,
+        align: "center",
+        headerAlign: "center",
       },
       {
         field: "razon_social",
         headerName: "Razón social",
-        flex: 1.5,
-        minWidth: 180,
+        flex: 1.6,
+        minWidth: 200,
+        renderCell: (params) => (
+          <Typography variant="body2" sx={{ fontWeight: 600, fontSize: 13 }} noWrap>
+            {params.value}
+          </Typography>
+        ),
       },
       {
         field: "rfc",
@@ -337,50 +374,14 @@ const ProveedoresTable = () => {
         headerName: "Correo",
         flex: 1.4,
         minWidth: 180,
-      },
-      {
-        field: "estado",
-        headerName: "Estatus",
-        flex: 0.7,
-        minWidth: 110,
-        renderCell: (params) => (
-          <Chip
-            label={
-              params.value === 1
-                ? "Activo"
-                : "Inactivo"
-            }
-            color={
-              params.value === 1
-                ? "success"
-                : "error"
-            }
-            variant="outlined"
-            size="small"
-          />
-        ),
-      },
-      {
-        field: "backorder",
-        headerName: "Back Order",
-        flex: 0.8,
-        minWidth: 120,
-        renderCell: (params) => (
-          <Chip
-            label={
-              params.value === 1
-                ? "Activo"
-                : "Inactivo"
-            }
-            color={
-              params.value === 1
-                ? "success"
-                : "default"
-            }
-            variant="outlined"
-            size="small"
-          />
-        ),
+        renderCell: (params) =>
+          params.value ? (
+            params.value
+          ) : (
+            <Typography variant="caption" sx={{ color: "text.secondary" }}>
+              Sin correo
+            </Typography>
+          ),
       },
       {
         field: "sku_proveedor",
@@ -397,165 +398,221 @@ const ProveedoresTable = () => {
         headerAlign: "center",
       },
       {
+        field: "backorder",
+        headerName: "Back order",
+        flex: 0.8,
+        minWidth: 110,
+        align: "center",
+        headerAlign: "center",
+        renderCell: (params) => <ActivoChip value={params.value} colorActivo="info" />,
+      },
+      {
+        field: "estado",
+        headerName: "Estatus",
+        flex: 0.7,
+        minWidth: 110,
+        align: "center",
+        headerAlign: "center",
+        renderCell: (params) => (
+          <ActivoChip value={params.value} colorInactivo="error" />
+        ),
+      },
+      {
         field: "actions",
         headerName: "Acciones",
         type: "actions",
-        width: 120,
-
+        width: 110,
         getActions: (params) => [
           <Tooltip
-            key={`editar-${params.row.id_proveedor}`}
+            key={`editar-${params.row.__rowKey}`}
             title="Editar proveedor"
             arrow
           >
             <GridActionsCellItem
               icon={<EditNoteIcon />}
               label="Editar proveedor"
-              onClick={() =>
-                handleOpenEditModal(params.row)
-              }
-              showInMenu={false}
-              sx={{
-                color: "#1976d2",
-                "&:hover": {
-                  color: "#1565c0",
-                  backgroundColor:
-                    "rgba(25, 118, 210, 0.08)",
-                },
-              }}
+              onClick={() => handleOpenEditModal(params.row)}
+              sx={{ color: "primary.main" }}
             />
           </Tooltip>,
-
           <Tooltip
-            key={`inventarios-${params.row.id_proveedor}`}
+            key={`inventarios-${params.row.__rowKey}`}
             title="Ajustar inventarios MRP"
             arrow
           >
             <GridActionsCellItem
               icon={<HourglassTopIcon />}
               label="Inventarios MRP"
-              onClick={() =>
-                handleOpenInventariosModal(
-                  params.row,
-                )
-              }
-              showInMenu={false}
-              sx={{
-                color: "#ed6c02",
-                "&:hover": {
-                  color: "#e65100",
-                  backgroundColor:
-                    "rgba(237, 108, 2, 0.08)",
-                },
-              }}
+              onClick={() => handleOpenInventariosModal(params.row)}
+              sx={{ color: "#ed6c02" }}
             />
           </Tooltip>,
         ],
       },
     ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
+
+  const hayFiltros = Boolean(search.trim()) || statusFilter !== "todos";
 
   // ==============================
   // RENDER
   // ==============================
 
   return (
-    <div className="contenido">
-      <PageHeader
-        title="Proveedores"
-        subtitle="Administra los proveedores y su configuración dentro de APHELIOS."
+    <Box
+      sx={{
+        p: { xs: 1, sm: 2 },
+        display: "flex",
+        flexDirection: "column",
+        gap: 2.5,
+        fontFamily: "Montserrat",
+      }}
+    >
+      <GlobalStyles
+        styles={(theme) => ({
+          ".MuiDataGrid-panel": { zIndex: theme.zIndex.modal + 100 },
+        })}
       />
 
-      <PageToolbarCard>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "16px",
-            flexWrap: "wrap",
-            width: "100%",
-          }}
-        >
-          <TextField
-            label="Buscar proveedor"
-            value={search}
-            onChange={(e) =>
-              setSearch(e.target.value)
-            }
-            sx={{
-              ...toolbarFieldSx,
-              width: fieldWidths.large,
-            }}
-          />
-
-          <FormControl
-            sx={{
-              ...toolbarFieldSx,
-              width: fieldWidths.medium,
-            }}
-          >
-            <InputLabel id="proveedores-estatus-label">
-              Estatus
-            </InputLabel>
-
-            <Select
-              labelId="proveedores-estatus-label"
-              value={statusFilter}
-              label="Estatus"
-              onChange={(e) =>
-                setStatusFilter(e.target.value)
-              }
-            >
-              <MenuItem value="todos">
-                Todos
-              </MenuItem>
-
-              <MenuItem value="activos">
-                Activos
-              </MenuItem>
-
-              <MenuItem value="inactivos">
-                Inactivos
-              </MenuItem>
-            </Select>
-          </FormControl>
-
-          <Button
-            variant="contained"
-            startIcon={
-              <PersonAddAltOutlinedIcon />
-            }
-            onClick={handleOpenCreateModal}
-            sx={{
-              ...toolbarButtonSx,
-              ml: "auto",
-            }}
-          >
-            Agregar proveedor
-          </Button>
-        </div>
-      </PageToolbarCard>
-
-      <div
-        style={{
-          marginLeft: "30px",
-          marginRight: "30px",
+      {/* Encabezado */}
+      <Paper
+        elevation={2}
+        sx={{
+          p: 1.5,
+          borderRadius: 3,
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 1.5,
+          alignItems: "center",
+          justifyContent: "space-between",
         }}
       >
-        <AppDataGrid
-          rows={filteredRows}
-          columns={columns}
-          loading={loading}
-          getRowId={(row) =>
-            row.id_proveedor
-          }
-          exportFileName="proveedores"
-          initialColumnVisibilityModel={{
-            id_proveedor: false,
-          }}
-        />
-      </div>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography
+            variant="subtitle1"
+            sx={{ display: "flex", alignItems: "center", gap: 1, fontWeight: 700 }}
+          >
+            <StorefrontOutlinedIcon color="primary" />
+            Proveedores
+          </Typography>
+          <Typography
+            variant="caption"
+            sx={{ color: "text.secondary", display: "block", ml: 4 }}
+          >
+            Administra los proveedores y su configuración dentro de APHELIOS
+          </Typography>
+        </Box>
+
+        <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center">
+          <Tooltip title="Recargar la lista de proveedores" arrow>
+            <span>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<RefreshIcon />}
+                disabled={loading}
+                onClick={fetchProveedores}
+                sx={BTN_SX}
+              >
+                Actualizar
+              </Button>
+            </span>
+          </Tooltip>
+          <Tooltip title="Registrar un nuevo proveedor" arrow>
+            <span>
+              <Button
+                variant="contained"
+                size="small"
+                startIcon={<PersonAddAltOutlinedIcon />}
+                onClick={handleOpenCreateModal}
+                sx={BTN_SX}
+              >
+                Agregar proveedor
+              </Button>
+            </span>
+          </Tooltip>
+        </Stack>
+      </Paper>
+
+      {/* Lista */}
+      <SectionCard
+        icon={ListAltOutlinedIcon}
+        title="Lista de proveedores"
+        count={filteredRows.length}
+        subtitle="Ordenados por folio"
+        actions={
+          <>
+            <TextField
+              size="small"
+              label="Buscar proveedor"
+              placeholder="Razón social, RFC, correo o SKU"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              sx={{ width: 280 }}
+              InputProps={{
+                startAdornment: (
+                  <SearchIcon fontSize="small" sx={{ color: "text.secondary", mr: 1 }} />
+                ),
+              }}
+            />
+            <TextField
+              select
+              size="small"
+              label="Estatus"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              sx={{ width: 160 }}
+            >
+              <MenuItem value="todos">Todos</MenuItem>
+              <MenuItem value="activos">Activos</MenuItem>
+              <MenuItem value="inactivos">Inactivos</MenuItem>
+            </TextField>
+            {hayFiltros && (
+              <Button
+                size="small"
+                startIcon={<RestartAltIcon />}
+                onClick={() => {
+                  setSearch("");
+                  setStatusFilter("todos");
+                }}
+                sx={BTN_SX}
+              >
+                Limpiar
+              </Button>
+            )}
+          </>
+        }
+      >
+        <Box sx={{ height: GRID_HEIGHT, width: "100%" }}>
+          <DataGrid
+            rows={filteredRows}
+            columns={columns}
+            loading={loading}
+            getRowId={(row) => row.__rowKey}
+            sx={gridSx}
+            showCellVerticalBorder
+            showColumnVerticalBorder
+            disableRowSelectionOnClick
+            hideFooterSelectedRowCount
+            density="compact"
+            pageSizeOptions={PAGE_SIZE_OPTIONS}
+            initialState={PAGINACION_INICIAL}
+            slots={{ toolbar: GridToolbar }}
+            slotProps={{
+              loadingOverlay: { variant: "skeleton", noRowsVariant: "skeleton" },
+              toolbar: { csvOptions: { fileName: "proveedores", utf8WithBom: true } },
+            }}
+            localeText={{
+              ...LOCALE_TEXT_GRID,
+              noRowsLabel: hayFiltros
+                ? "No hay proveedores con esos filtros"
+                : "No hay proveedores registrados",
+            }}
+          />
+        </Box>
+      </SectionCard>
 
       <ProveedorModal
         open={openProveedorModal}
@@ -573,8 +630,8 @@ const ProveedoresTable = () => {
         onClose={handleCloseInventariosModal}
         onSave={handleSaveInventariosMRP}
       />
-    </div>
+    </Box>
   );
 };
 
-export default ProveedoresTable;
+export default ProveedoresTable;

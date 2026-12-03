@@ -1,14 +1,66 @@
-import { Typography, Box, Stack, Paper, Divider } from "@mui/material";
+import {
+  Typography,
+  Box,
+  Stack,
+  Paper,
+  Chip,
+  Button,
+  Tooltip,
+} from "@mui/material";
 import axios from "axios";
 import React, { useEffect, useState } from "react";
 import { useDropzone } from "react-dropzone";
-import BackupSharpIcon from "@mui/icons-material/BackupSharp";
+import BackupOutlinedIcon from "@mui/icons-material/BackupOutlined";
+import CloudUploadOutlinedIcon from "@mui/icons-material/CloudUploadOutlined";
+import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
+import TableChartOutlinedIcon from "@mui/icons-material/TableChartOutlined";
 import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import DownloadIcon from "@mui/icons-material/Download";
 import Swal from "sweetalert2";
 import { useNavigate } from "react-router-dom";
 import ProformaFacturasModal from "./ProformaFacturasModal";
 import FullScreenLoader from "../../loaders/FullScreenLoader";
+
+// ---- Estilo Aphelios (aphelios-ui-style) ----
+const SectionCard = ({ icon: Icon, title, subtitle, count, actions, children }) => (
+  <Paper elevation={2} sx={{ p: { xs: 1.5, sm: 2 }, borderRadius: 3 }}>
+    <Stack
+      direction="row"
+      flexWrap="wrap"
+      gap={1.5}
+      alignItems="center"
+      justifyContent="space-between"
+      sx={{ mb: 1.5 }}
+    >
+      <Box sx={{ minWidth: 0 }}>
+        <Typography
+          variant="subtitle1"
+          sx={{ display: "flex", alignItems: "center", gap: 1, fontWeight: 700 }}
+        >
+          <Icon color="primary" /> {title}
+          {count != null && (
+            <Chip
+              size="small"
+              label={count}
+              sx={{ fontWeight: 700, bgcolor: "#e3f2fd", color: "primary.main", height: 22 }}
+            />
+          )}
+        </Typography>
+        {subtitle && (
+          <Typography variant="caption" sx={{ color: "text.secondary", display: "block", ml: 4 }}>
+            {subtitle}
+          </Typography>
+        )}
+      </Box>
+      {actions && (
+        <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center">
+          {actions}
+        </Stack>
+      )}
+    </Stack>
+    {children}
+  </Paper>
+);
 
 const CargaFacturas = () => {
   const [token, setToken] = useState(localStorage.getItem("token"));
@@ -20,11 +72,6 @@ const CargaFacturas = () => {
   const [procesandoArchivos, setProcesandoArchivos] = useState(false);
   const [loadingText, setLoadingText] = useState("Procesando archivos...");
 
-  const [lastUploadSummary, setLastUploadSummary] = useState({
-    xml: 0,
-    xlsx: 0,
-    total: 0,
-  });
 
   const navigate = useNavigate();
 
@@ -232,11 +279,6 @@ const CargaFacturas = () => {
       file.name.toLowerCase().endsWith(".xlsx"),
     );
 
-    setLastUploadSummary({
-      xml: xmlFiles.length,
-      xlsx: xlsxFiles.length,
-      total: acceptedFiles.length,
-    });
 
     if (!xmlFiles.length && !xlsxFiles.length) {
       Swal.fire(
@@ -318,200 +360,153 @@ const CargaFacturas = () => {
   });
 
   return (
-    <div>
-      {/* ====================================================== */}
-      {/* LOADER */}
-      {/* ====================================================== */}
-
+    <Box
+      sx={{
+        p: { xs: 1, sm: 2 },
+        display: "flex",
+        flexDirection: "column",
+        gap: 2.5,
+        fontFamily: "Montserrat",
+      }}
+    >
       <FullScreenLoader open={procesandoArchivos} text={loadingText} />
 
-      {/* ====================================================== */}
-      {/* ACCIONES */}
-      {/* ====================================================== */}
-
-      <div className="gestorOrdenes">
-        <div className="left-actions">
-          <div
-            className="action-item"
-            style={{
-              cursor: "pointer",
-            }}
-            onClick={handleMostrarFacturas}
-          >
-            <DescriptionOutlinedIcon
-              className="action-icon"
-              sx={{
-                fontSize: 30,
-              }}
-            />
-
-            <span>Ver Facturas</span>
-          </div>
-
-          <div
-            className="action-item"
-            style={{
-              cursor: "pointer",
-            }}
-            onClick={descargarPlantilla}
-          >
-            <DownloadIcon
-              className="action-icon"
-              sx={{
-                fontSize: 30,
-              }}
-            />
-
-            <span>Descargar Plantilla Remisión</span>
-          </div>
-        </div>
-      </div>
-
-      {/* ====================================================== */}
-      {/* CONTENIDO */}
-      {/* ====================================================== */}
-
-      <Box
+      {/* Encabezado */}
+      <Paper
+        elevation={2}
         sx={{
-          width: "100%",
+          p: 1.5,
+          borderRadius: 3,
           display: "flex",
-          justifyContent: "center",
+          flexWrap: "wrap",
+          gap: 1.5,
+          alignItems: "center",
+          justifyContent: "space-between",
         }}
+      >
+        <Box sx={{ minWidth: 0 }}>
+          <Typography
+            variant="subtitle1"
+            sx={{ display: "flex", alignItems: "center", gap: 1, fontWeight: 700 }}
+          >
+            <CloudUploadOutlinedIcon color="primary" />
+            Carga de facturas y remisiones
+          </Typography>
+          <Typography
+            variant="caption"
+            sx={{ color: "text.secondary", display: "block", ml: 4 }}
+          >
+            Sube XML de facturas CFDI o Excel de remisiones provisionales
+          </Typography>
+        </Box>
+
+        <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center">
+          <Tooltip title="Descargar el Excel para capturar una remisión" arrow>
+            <span>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<DownloadIcon />}
+                onClick={descargarPlantilla}
+                sx={{ borderRadius: 2, textTransform: "none", fontWeight: 600 }}
+              >
+                Plantilla de remisión
+              </Button>
+            </span>
+          </Tooltip>
+          <Tooltip title="Ir a la lista de facturas" arrow>
+            <span>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<ReceiptLongOutlinedIcon />}
+                onClick={handleMostrarFacturas}
+                sx={{ borderRadius: 2, textTransform: "none", fontWeight: 600 }}
+              >
+                Ver facturas
+              </Button>
+            </span>
+          </Tooltip>
+        </Stack>
+      </Paper>
+
+      {/* Subir archivos */}
+      <SectionCard
+        icon={BackupOutlinedIcon}
+        title="Subir archivos"
+        subtitle="Puedes subir varios archivos a la vez; al terminar se abre la asignación a proforma"
+        actions={
+          <>
+            <Chip size="small" label=".xml" sx={{ fontWeight: 700, bgcolor: "#e3f2fd", color: "primary.main" }} />
+            <Chip size="small" label=".xlsx" sx={{ fontWeight: 700, bgcolor: "#e8f5e9", color: "#2e7d32" }} />
+          </>
+        }
       >
         <Box
           sx={{
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            textAlign: "center",
-            fontFamily: "Montserrat",
-            fontWeight: "bold",
-            width: "100%",
+            display: "grid",
+            gap: 1.5,
+            gridTemplateColumns: { xs: "1fr", md: "repeat(2, 1fr)" },
+            mb: 2,
           }}
         >
-          <h2>Facturas / Remisiones</h2>
-
-          {/* ================================================== */}
-          {/* GUÍA */}
-          {/* ================================================== */}
-
-          <Paper
-            sx={{
-              width: "80%",
-              p: 2,
-              mb: 2,
-            }}
-          >
-            <Typography
-              variant="body1"
-              sx={{
-                fontWeight: 700,
-              }}
-            >
-              Puedes subir varios archivos a la vez (.xml y .xlsx)
+          <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, borderLeft: "4px solid #1976d2" }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 700, display: "flex", alignItems: "center", gap: 1 }}>
+              <DescriptionOutlinedIcon fontSize="small" color="primary" /> XML · Factura CFDI
             </Typography>
-
-            <Divider
-              sx={{
-                my: 1,
-              }}
-            />
-
-            <Typography variant="body2">
-              <b>XML (Factura CFDI):</b> factura real timbrada, actualiza
-              UUID/costos.
-              <br />
-              <b>Excel (Remisión):</b> documento provisional para recibir
-              mercancía sin XML. Cuando llegue el XML se actualizará.
+            <Typography variant="body2" sx={{ color: "text.secondary" }}>
+              Factura real timbrada; actualiza UUID y costos.
             </Typography>
           </Paper>
-
-          {/* ================================================== */}
-          {/* DROPZONE */}
-          {/* ================================================== */}
-
-          <Box
-            {...getRootProps()}
-            sx={{
-              border: "2px dashed #aaa",
-              borderRadius: "10px",
-              p: 4,
-              height: "120px",
-              width: "80%",
-
-              backgroundColor: isDragActive ? "#f0f8ff" : "#fafafa",
-
-              transition: "background-color 0.3s ease-in-out",
-
-              cursor: procesandoArchivos ? "not-allowed" : "pointer",
-
-              opacity: procesandoArchivos ? 0.7 : 1,
-
-              display: "flex",
-              flexDirection: "column",
-              justifyContent: "center",
-              alignItems: "center",
-              gap: 1,
-            }}
-          >
-            <BackupSharpIcon
-              color="primary"
-              sx={{
-                fontSize: 60,
-              }}
-            />
-
-            <input {...getInputProps()} />
-
-            <Typography variant="body1">
-              {procesandoArchivos
-                ? "Procesando archivos..."
-                : isDragActive
-                  ? "Suelta los archivos aquí..."
-                  : "Arrastra archivos XML o Excel aquí (o clic para seleccionar)"}
+          <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, borderLeft: "4px solid #2e7d32" }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 700, display: "flex", alignItems: "center", gap: 1 }}>
+              <TableChartOutlinedIcon fontSize="small" sx={{ color: "#2e7d32" }} /> Excel · Remisión provisional
             </Typography>
-          </Box>
-
-          {/* ================================================== */}
-          {/* RESUMEN */}
-          {/* ================================================== */}
-
-          <Paper
-            sx={{
-              width: "80%",
-              mt: 3,
-              p: 2,
-            }}
-          >
-            <Typography
-              variant="body1"
-              sx={{
-                fontWeight: 700,
-              }}
-            >
-              Resumen de archivos detectados
+            <Typography variant="body2" sx={{ color: "text.secondary" }}>
+              Para recibir mercancía sin XML; cuando llegue el XML se actualiza.
             </Typography>
-
-            <Divider
-              sx={{
-                my: 1,
-              }}
-            />
-
-            <Stack direction="row" spacing={3} justifyContent="center">
-              <Typography>XML: {lastUploadSummary.xml}</Typography>
-
-              <Typography>Excel: {lastUploadSummary.xlsx}</Typography>
-
-              <Typography>Total: {lastUploadSummary.total}</Typography>
-            </Stack>
           </Paper>
         </Box>
-      </Box>
 
-      {/* ====================================================== */}
-      {/* PROFORMA */}
-      {/* ====================================================== */}
+        <Box
+          {...getRootProps()}
+          sx={{
+            border: "2px dashed",
+            borderColor: isDragActive ? "primary.main" : "#c5cad3",
+            borderRadius: 3,
+            p: 4,
+            minHeight: 180,
+            backgroundColor: isDragActive ? "#e3f2fd" : "#f9fafb",
+            transition: "background-color 0.2s ease-in-out, border-color 0.2s ease-in-out",
+            cursor: procesandoArchivos ? "not-allowed" : "pointer",
+            opacity: procesandoArchivos ? 0.7 : 1,
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "center",
+            alignItems: "center",
+            textAlign: "center",
+            gap: 1,
+            "&:hover": {
+              borderColor: procesandoArchivos ? "#c5cad3" : "primary.main",
+            },
+          }}
+        >
+          <input {...getInputProps()} />
+          <CloudUploadOutlinedIcon color="primary" sx={{ fontSize: 56 }} />
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+            {procesandoArchivos
+              ? "Procesando archivos..."
+              : isDragActive
+                ? "Suelta los archivos aquí"
+                : "Arrastra archivos XML o Excel aquí"}
+          </Typography>
+          {!procesandoArchivos && !isDragActive && (
+            <Typography variant="body2" sx={{ color: "text.secondary" }}>
+              o haz clic para seleccionarlos
+            </Typography>
+          )}
+        </Box>
+      </SectionCard>
 
       <ProformaFacturasModal
         open={modalProformasOpen}
@@ -519,7 +514,7 @@ const CargaFacturas = () => {
         facturaIds={facturasSubidas}
         apiUrl={apiUrl}
       />
-    </div>
+    </Box>
   );
 };
 

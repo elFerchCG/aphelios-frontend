@@ -15,6 +15,7 @@ export const LOCALE_TEXT_GRID = {
   toolbarFiltersTooltipShow: "Mostrar filtros",
   footerTotalVisibleRows: (visibleCount, totalCount) => `${visibleCount} de ${totalCount}`,
   footerPaginationRowsPerPage: "Filas por página",
+  paginationDisplayedRows: ({ from, to, count }) => `${from}–${to} de ${count !== -1 ? count.toLocaleString("es-MX") : `más de ${to}`}`, // [STOCK-VISUAL]
 };
 
 export const gridSx = {

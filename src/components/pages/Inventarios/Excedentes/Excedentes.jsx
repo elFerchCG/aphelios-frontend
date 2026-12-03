@@ -56,6 +56,7 @@ import {
     LockOutlined as LockOutlinedIcon,
     ReceiptLong as ReceiptLongIcon,
 } from '@mui/icons-material';
+import { LogisticaDual } from '../../Envios/logisticaUI';
 
 // ---------------------------------------------------------------------------
 // Tokens de diseño
@@ -1034,10 +1035,8 @@ export default function ExcedentesMonitor() {
                                                     )}
                                                 </TableCell>
                                                 <TableCell>
-                                                    <Stack direction="row" spacing={0.5} alignItems="center">
-                                                        <Chip label={row.logistic_type || 'Estándar'} size="small" variant="outlined" sx={{ fontSize: 11, fontWeight: 600 }} />
-                                                        {row.permitir_full === 1 && <Chip label="Full" size="small" color="primary" sx={{ fontSize: 10, height: 20 }} />}
-                                                    </Stack>
+                                                    {/* ML (logistic_type) + "Enviar a FULL" (permitir_full) */}
+                                                    <LogisticaDual logisticType={row.logistic_type} permitirFull={row.permitir_full} />
                                                 </TableCell>
                                                 <TableCell>
                                                     <Typography variant="body2" sx={{ color: tokens.slate }}>

@@ -24,6 +24,7 @@ import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
 import TrendingUpOutlinedIcon from "@mui/icons-material/TrendingUpOutlined";
 import TrendingDownOutlinedIcon from "@mui/icons-material/TrendingDownOutlined";
 import LocalShippingOutlinedIcon from "@mui/icons-material/LocalShippingOutlined";
+import { LogisticaDual, textoLogistica } from "./logisticaUI";
 import FactCheckOutlinedIcon from "@mui/icons-material/FactCheckOutlined";
 import ListAltOutlinedIcon from "@mui/icons-material/ListAltOutlined";
 import RefreshIcon from "@mui/icons-material/Refresh";
@@ -253,13 +254,12 @@ export default function RevisionMrpProformaDialog({ open, onClose, apiUrl, envio
         {
             field: "logistic_type",
             headerName: "Logística",
-            width: 105,
-            // Manda el interruptor FULL de Publicaciones (permitir_full)
-            valueGetter: (value, row) => {
-                if (!value) return "—";
-                if (Number(row.permitir_full) === 1) return value === "fulfillment" ? "FULL" : "ME + FULL";
-                return value === "fulfillment" ? "FULL deshab." : "ME";
-            },
+            width: 205,
+            // ML (logistic_type) + nuestro control ("Enviar a FULL" = permitir_full)
+            valueGetter: (value, row) => (value ? textoLogistica(value, row.permitir_full) : "—"),
+            renderCell: (params) => (params.row.logistic_type
+                ? <LogisticaDual logisticType={params.row.logistic_type} permitirFull={params.row.permitir_full} />
+                : "—"),
         },
         {
             field: "pronostico",

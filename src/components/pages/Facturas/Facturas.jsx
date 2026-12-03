@@ -1,4 +1,16 @@
-import { Button, Tooltip, Chip, TextField, Box, MenuItem } from "@mui/material";
+import {
+  Button,
+  Tooltip,
+  Chip,
+  TextField,
+  Box,
+  MenuItem,
+  Paper,
+  Stack,
+  Typography,
+  IconButton,
+  GlobalStyles,
+} from "@mui/material";
 import {
   DataGrid,
   GridActionsCellItem,
@@ -9,8 +21,8 @@ import {
   GridToolbarFilterButton,
 } from "@mui/x-data-grid";
 import axios from "axios";
-import { useEffect, useState } from "react";
-import DetailsIcon from "@mui/icons-material/Details";
+import { useEffect, useMemo, useState } from "react";
+import VisibilityIcon from "@mui/icons-material/Visibility";
 import Swal from "sweetalert2";
 import { useNavigate } from "react-router-dom";
 import {
@@ -21,6 +33,111 @@ import {
 } from "@mui/material";
 import dayjs from "dayjs";
 import BreadcrumbsNav from "./BreadcrumbsNav";
+import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
+import RefreshIcon from "@mui/icons-material/Refresh";
+import RestartAltIcon from "@mui/icons-material/RestartAlt";
+import SearchIcon from "@mui/icons-material/Search";
+import CloseIcon from "@mui/icons-material/Close";
+import LocalShippingOutlinedIcon from "@mui/icons-material/LocalShippingOutlined";
+import ListAltOutlinedIcon from "@mui/icons-material/ListAltOutlined";
+
+// ---- Estilo Aphelios (aphelios-ui-style) ----
+const GRID_HEIGHT = 520;
+const PAGE_SIZE_OPTIONS = [100];
+const PAGINACION_INICIAL = {
+  pagination: { paginationModel: { pageSize: 100, page: 0 } },
+};
+const LOCALE_TEXT_GRID = {
+  toolbarColumns: "Columnas",
+  toolbarDensity: "Densidad",
+  toolbarExport: "Exportar",
+  toolbarFilters: "Filtros",
+  filterPanelOperator: "Operador",
+  toolbarFiltersTooltipHide: "Ocultar filtros",
+  toolbarFiltersTooltipShow: "Mostrar filtros",
+  footerTotalVisibleRows: (visibleCount, totalCount) =>
+    `${visibleCount} de ${totalCount}`,
+  footerPaginationRowsPerPage: "Filas por página",
+};
+const gridSx = {
+  fontFamily: "Montserrat",
+  borderRadius: 2,
+  "& .MuiDataGrid-columnHeaders": {
+    backgroundColor: "#f5f7fa",
+    fontWeight: "bold",
+    fontSize: 13,
+  },
+  "& .MuiDataGrid-columnHeader": { backgroundColor: "#f5f7fa" },
+  "& .MuiDataGrid-columnHeaderTitle": { fontWeight: 700 },
+  "& .MuiDataGrid-cell": { borderBottom: "1px solid #eee", fontSize: 13 },
+  "& .MuiDataGrid-row:hover": { backgroundColor: "#f9fafb" },
+};
+const BTN_SX = { borderRadius: 2, textTransform: "none", fontWeight: 600 };
+
+// Estatus de factura y de envío (mapa centralizado).
+const ESTATUS_CHIP = {
+  recibido: { label: "Recibido", color: "success" },
+  pendiente: { label: "Pendiente", color: "warning" },
+  parcial: { label: "Parcial", color: "warning" },
+  asignado: { label: "Asignado", color: "info" },
+  cancelado: { label: "Cancelado", color: "error" },
+  abierto: { label: "Abierto", color: "success" },
+  abierta: { label: "Abierta", color: "success" },
+  cerrado: { label: "Cerrado", color: "secondary" },
+  cerrada: { label: "Cerrada", color: "secondary" },
+};
+
+const EstatusChip = ({ value }) => {
+  const key = String(value || "").trim().toLowerCase();
+  const cfg = ESTATUS_CHIP[key] || { label: value || "—", color: "default" };
+  return <Chip size="small" label={cfg.label} color={cfg.color} sx={{ fontWeight: 600 }} />;
+};
+
+const SectionCard = ({ icon: Icon, title, subtitle, count, actions, children }) => (
+  <Paper elevation={2} sx={{ p: { xs: 1.5, sm: 2 }, borderRadius: 3 }}>
+    <Stack
+      direction="row"
+      flexWrap="wrap"
+      gap={1.5}
+      alignItems="center"
+      justifyContent="space-between"
+      sx={{ mb: 1.5 }}
+    >
+      <Box sx={{ minWidth: 0 }}>
+        <Typography
+          variant="subtitle1"
+          sx={{ display: "flex", alignItems: "center", gap: 1, fontWeight: 700 }}
+        >
+          <Icon color="primary" /> {title}
+          {count != null && (
+            <Chip
+              size="small"
+              label={count}
+              sx={{ fontWeight: 700, bgcolor: "#e3f2fd", color: "primary.main", height: 22 }}
+            />
+          )}
+        </Typography>
+        {subtitle && (
+          <Typography variant="caption" sx={{ color: "text.secondary", display: "block", ml: 4 }}>
+            {subtitle}
+          </Typography>
+        )}
+      </Box>
+      {actions && (
+        <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center">
+          {actions}
+        </Stack>
+      )}
+    </Stack>
+    {children}
+  </Paper>
+);
+
+const fechaYMD = (value) => {
+  if (!value) return "";
+  const d = dayjs(value);
+  return d.isValid() ? d.format("YYYY-MM-DD") : value;
+};
 
 const Facturas = () => {
   const [data, setData] = useState([]);
@@ -33,7 +150,7 @@ const Facturas = () => {
   const [proveedorFiltro, setProveedorFiltro] = useState("");
   const navigate = useNavigate();
   const [columnVisibilityModel, setColumnVisibilityModel] = useState({
-    id: false,
+    id: true,
     descripcion: true,
     estatus: true,
     serie: false
@@ -57,6 +174,9 @@ const Facturas = () => {
         .includes(texto) ||
       String(factura.envio_id || "")
         .toLowerCase()
+        .includes(texto) ||
+      String(factura.envio_folio || "")
+        .toLowerCase()
         .includes(texto);
 
     const coincideProveedor =
@@ -64,6 +184,13 @@ const Facturas = () => {
 
     return coincideTexto && coincideProveedor;
   });
+
+  const proveedores = useMemo(
+    () => [...new Set(data.map((item) => item.proveedor_nombre).filter(Boolean))].sort(),
+    [data],
+  );
+
+  const hayFiltros = Boolean(busqueda || proveedorFiltro);
 
   const CustomToolbar = () => (
     <GridToolbarContainer>
@@ -169,11 +296,26 @@ const Facturas = () => {
     },
     {
       field: "fecha_arribo",
-      headerName: "Fecha",
+      headerName: "Fechas",
       type: "text",
-      flex: 2,
-      align: "center",
+      flex: 1.6,
+      minWidth: 170,
       headerAlign: "center",
+      // Orden, filtro y exportación por fecha de arribo.
+      valueFormatter: (value, row) =>
+        `Arribo: ${fechaYMD(value) || "—"} · Emisión: ${fechaYMD(row?.fecha) || "—"}`,
+      renderCell: (params) => (
+        <Box sx={{ lineHeight: 1.4, py: 0.5, fontSize: 12.5 }}>
+          <div>
+            <Box component="span" sx={{ color: "text.secondary", fontWeight: 600 }}>Arribo:</Box>{" "}
+            {fechaYMD(params.row.fecha_arribo) || "—"}
+          </div>
+          <div>
+            <Box component="span" sx={{ color: "text.secondary", fontWeight: 600 }}>Emisión:</Box>{" "}
+            {fechaYMD(params.row.fecha) || "—"}
+          </div>
+        </Box>
+      ),
     },
     {
       field: "proveedor_nombre",
@@ -216,15 +358,20 @@ const Facturas = () => {
     },
     {
       field: "envio_id",
-      headerName: "# Envío",
-      flex: 0.9,
+      headerName: "Envío",
+      flex: 1,
       align: "center",
       headerAlign: "center",
+      valueGetter: (value, row) => (value ? row.envio_folio || `#${value}` : ""),
       renderCell: (params) => {
-        return params.value ? (
-          <Chip label={`#${params.value}`} size="small" variant="outlined" />
+        return params.row.envio_id ? (
+          <Chip
+            label={params.row.envio_folio || `#${params.row.envio_id}`}
+            size="small"
+            sx={{ fontWeight: 700, bgcolor: "#e3f2fd", color: "primary.main" }}
+          />
         ) : (
-          <Chip label="Sin envío" size="small" variant="outlined" />
+          <Chip label="Sin envío" size="small" variant="outlined" sx={{ fontWeight: 600 }} />
         );
       },
     },
@@ -234,20 +381,7 @@ const Facturas = () => {
       flex: 1,
       align: "center",
       headerAlign: "center",
-      renderCell: (params) => {
-        const v = String(params.value || "").toLowerCase();
-
-        const map = {
-          recibido: { label: "Recibido", color: "success" },
-          pendiente: { label: "Pendiente", color: "warning" },
-          asignado: { label: "Asignado", color: "info" },
-          cancelado: { label: "Cancelado", color: "error" },
-        };
-
-        const cfg = map[v] || { label: params.value || "—", color: "default" };
-
-        return <Chip label={cfg.label} color={cfg.color} size="small" />;
-      },
+      renderCell: (params) => <EstatusChip value={params.value} />,
     },
     {
       field: "actions",
@@ -256,8 +390,8 @@ const Facturas = () => {
       getActions: (params) => [
         <Tooltip title="Detalles" key={`envios-${params.row.id}`}>
           <GridActionsCellItem
-            icon={<DetailsIcon />}
-            sx={{ color: "blue" }}
+            icon={<VisibilityIcon />}
+            sx={{ color: "primary.main" }}
             label="Detalles"
             onClick={() =>
               handleDetallesFactura(params.row.id, params.row.proveedor_nombre)
@@ -269,221 +403,291 @@ const Facturas = () => {
   ];
 
   const columnsEnvios = [
-    { field: "id", headerName: "ID", flex: 1 },
-    { field: "folio_interno", headerName: "Folio Interno", flex: 1 },
+    { field: "folio_interno", headerName: "Folio interno", flex: 1 },
     { field: "descripcion", headerName: "Descripción", flex: 2 },
     {
       field: "fecha_creacion",
       headerName: "Fecha de Creación",
       flex: 1.5,
-      valueFormatter: (params) => dayjs(params.value).format("DD/MM/YYYY"),
+      valueFormatter: (value) => fechaYMD(value),
     },
     {
       field: "fecha_programada",
       headerName: "Fecha Programada",
       flex: 1.5,
-      valueFormatter: (params) => dayjs(params.value).format("DD/MM/YYYY"),
+      valueFormatter: (value) => fechaYMD(value),
     },
-    { field: "estatus", headerName: "Estatus", flex: 1 },
+    {
+      field: "estatus",
+      headerName: "Estatus",
+      flex: 1,
+      align: "center",
+      headerAlign: "center",
+      renderCell: (params) => <EstatusChip value={params.value} />,
+    },
   ];
 
   return (
-    <div
-      style={{
+    <Box
+      sx={{
+        p: { xs: 1, sm: 2 },
         display: "flex",
-        justifyContent: "center",
+        flexDirection: "column",
+        gap: 2.5,
         fontFamily: "Montserrat",
-        fontWeight: "bold",
       }}
     >
-      <div
-        style={{
-          flexDirection: "row",
-          fontFamily: "Montserrat",
-          textAlign: "center",
-          width: "90%",
-          marginTop: "10px",
+      <GlobalStyles
+        styles={(theme) => ({
+          ".MuiDataGrid-panel": { zIndex: theme.zIndex.modal + 100 },
+        })}
+      />
+
+      <BreadcrumbsNav />
+
+      {/* Encabezado */}
+      <Paper
+        elevation={2}
+        sx={{
+          p: 1.5,
+          borderRadius: 3,
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 1.5,
+          alignItems: "center",
+          justifyContent: "space-between",
         }}
       >
-        <h1>Facturas</h1>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            marginTop: "-20px",
-          }}
-        >
-          <BreadcrumbsNav />
-          <Button
-            variant="contained"
-            color="primary"
-            sx={{
-              mb: 2,
-            }}
-            disabled={selectedFacturas.length === 0}
-            onClick={() => {
-              //console.log("Facturas seleccionadas:", selectedFacturas);
-              setOpenEnvioModal(true);
-              fetchEnviosAbiertos();
-            }}
+        <Box sx={{ minWidth: 0 }}>
+          <Typography
+            variant="subtitle1"
+            sx={{ display: "flex", alignItems: "center", gap: 1, fontWeight: 700 }}
           >
-            Asignar facturas a un envío ({selectedFacturas.length})
-          </Button>
-        </div>
+            <ReceiptLongOutlinedIcon color="primary" />
+            Facturas y remisiones
+          </Typography>
+          <Typography variant="caption" sx={{ color: "text.secondary", display: "block", ml: 4 }}>
+            Selecciona facturas recibidas sin envío para asignarlas a un envío abierto
+          </Typography>
+        </Box>
 
-        <Box
-          sx={{
-            display: "flex",
-            gap: 2,
-            mb: 2,
-            alignItems: "center",
-          }}
-        >
-          <TextField
-            label="Buscar factura o envío"
-            size="small"
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            placeholder="Número de factura o envío..."
-            sx={{ width: 320 }}
-          />
+        <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center">
+          <Tooltip title="Recargar la lista de facturas" arrow>
+            <span>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<RefreshIcon />}
+                disabled={loading}
+                onClick={fetchFacturas}
+                sx={BTN_SX}
+              >
+                Actualizar
+              </Button>
+            </span>
+          </Tooltip>
+        </Stack>
+      </Paper>
 
-          <TextField
-            select
-            label="Proveedor"
-            size="small"
-            value={proveedorFiltro}
-            onChange={(e) => setProveedorFiltro(e.target.value)}
-            sx={{ width: 360 }}
-          >
-            <MenuItem value="">Todos</MenuItem>
-
-            {[
-              ...new Set(
-                data.map((item) => item.proveedor_nombre).filter(Boolean),
-              ),
-            ]
-              .sort()
-              .map((proveedor) => (
+      {/* Lista */}
+      <SectionCard
+        icon={ListAltOutlinedIcon}
+        title="Lista de facturas"
+        count={dataFiltrada.length}
+        actions={
+          <>
+            <TextField
+              label="Buscar factura o envío"
+              size="small"
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              placeholder="Folio, factura o envío..."
+              sx={{ width: 260 }}
+              InputProps={{
+                startAdornment: (
+                  <SearchIcon fontSize="small" sx={{ color: "text.secondary", mr: 1 }} />
+                ),
+              }}
+            />
+            <TextField
+              select
+              label="Proveedor"
+              size="small"
+              value={proveedorFiltro}
+              onChange={(e) => setProveedorFiltro(e.target.value)}
+              sx={{ width: 280 }}
+            >
+              <MenuItem value="">Todos</MenuItem>
+              {proveedores.map((proveedor) => (
                 <MenuItem key={proveedor} value={proveedor}>
                   {proveedor}
                 </MenuItem>
               ))}
-          </TextField>
+            </TextField>
+            {hayFiltros && (
+              <Button
+                size="small"
+                startIcon={<RestartAltIcon />}
+                onClick={() => {
+                  setBusqueda("");
+                  setProveedorFiltro("");
+                }}
+                sx={BTN_SX}
+              >
+                Limpiar
+              </Button>
+            )}
+            <Tooltip
+              title={
+                selectedFacturas.length === 0
+                  ? "Selecciona facturas recibidas sin envío"
+                  : "Asignar las facturas seleccionadas a un envío abierto"
+              }
+              arrow
+            >
+              <span>
+                <Button
+                  variant="contained"
+                  size="small"
+                  startIcon={<LocalShippingOutlinedIcon />}
+                  disabled={selectedFacturas.length === 0}
+                  onClick={() => {
+                    setOpenEnvioModal(true);
+                    fetchEnviosAbiertos();
+                  }}
+                  sx={BTN_SX}
+                >
+                  Asignar a envío ({selectedFacturas.length})
+                </Button>
+              </span>
+            </Tooltip>
+          </>
+        }
+      >
+        <Box sx={{ height: GRID_HEIGHT, width: "100%" }}>
+          <DataGrid
+            sx={gridSx}
+            rows={dataFiltrada}
+            columns={columns}
+            loading={loading}
+            showCellVerticalBorder
+            showColumnVerticalBorder
+            getRowId={(row) => row.id}
+            checkboxSelection
+            disableRowSelectionOnClick
+            hideFooterSelectedRowCount
+            pageSizeOptions={PAGE_SIZE_OPTIONS}
+            initialState={PAGINACION_INICIAL}
+            slotProps={{
+              loadingOverlay: { variant: "skeleton", noRowsVariant: "skeleton" },
+            }}
+            localeText={{
+              ...LOCALE_TEXT_GRID,
+              noRowsLabel: hayFiltros
+                ? "No hay facturas con esos filtros"
+                : "No hay facturas cargadas",
+            }}
+            isRowSelectable={(params) =>
+              params.row.estatus === "recibido" && params.row.envio_id == null
+            }
+            onRowSelectionModelChange={(newSelection) => {
+              setSelectedFacturas(newSelection);
+            }}
+            rowSelectionModel={selectedFacturas}
+            columnVisibilityModel={columnVisibilityModel}
+            onColumnVisibilityModelChange={(newModel) =>
+              setColumnVisibilityModel(newModel)
+            }
+            experimentalFeatures={{ newEditingApi: true }}
+            density="compact"
+            getRowHeight={() => "auto"}
+            slots={{ toolbar: CustomToolbar }}
+          />
         </Box>
-        <DataGrid
+      </SectionCard>
+
+      <Dialog
+        open={openEnvioModal}
+        onClose={handleCloseEnvioModal}
+        fullWidth
+        maxWidth="lg"
+        PaperProps={{ sx: { width: "95%", maxWidth: 1200, borderRadius: 3 } }}
+      >
+        <DialogTitle
           sx={{
-            height: "65vh",
-            borderRadius: 4,
-            boxShadow: 24,
-            borderWidth: 3,
-            borderColor: "#1e88e5",
-          }}
-          rows={dataFiltrada}
-          columns={columns}
-          loading={loading}
-          showCellVerticalBorder
-          showColumnVerticalBorder
-          getRowId={(row) => row.id}
-          checkboxSelection
-          disableRowSelectionOnClick
-          isRowSelectable={(params) =>
-            params.row.estatus === "recibido" && params.row.envio_id == null
-          }
-          onRowSelectionModelChange={(newSelection) => {
-            setSelectedFacturas(newSelection);
-          }}
-          rowSelectionModel={selectedFacturas}
-          columnVisibilityModel={columnVisibilityModel}
-          onColumnVisibilityModelChange={(newModel) =>
-            setColumnVisibilityModel(newModel)
-          }
-          experimentalFeatures={{ newEditingApi: true }}
-          density="compact" // Establece el tamaño de las filas en compacto por defecto
-          slots={{ toolbar: CustomToolbar }}
-        />
-        <Dialog
-          open={openEnvioModal}
-          onClose={handleCloseEnvioModal}
-          fullWidth
-          maxWidth="lg"
-          PaperProps={{
-            sx: {
-              width: '95%',
-              maxWidth: 1200,
-              borderRadius: 3,
-            },
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 1.5,
+            py: 1.5,
+            bgcolor: "#f5f7fa",
+            borderBottom: "1px solid #e0e0e0",
           }}
         >
-          <DialogTitle
-            sx={{
-              fontWeight: 700,
-              pb: 1,
-            }}
-          >
-            Selecciona un envío para asignar las facturas seleccionadas
-          </DialogTitle>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography
+              variant="subtitle1"
+              component="span"
+              sx={{ display: "flex", alignItems: "center", gap: 1, fontWeight: 700 }}
+            >
+              <LocalShippingOutlinedIcon color="primary" /> Asignar a envío
+              <Chip
+                size="small"
+                label={`${selectedFacturas.length} factura(s)`}
+                sx={{ fontWeight: 700, bgcolor: "#e3f2fd", color: "primary.main", height: 22 }}
+              />
+            </Typography>
+            <Typography
+              variant="caption"
+              component="span"
+              sx={{ color: "text.secondary", display: "block", ml: 4 }}
+            >
+              Elige el envío abierto al que se asignarán las facturas seleccionadas
+            </Typography>
+          </Box>
+          <IconButton onClick={handleCloseEnvioModal} aria-label="cerrar" size="small">
+            <CloseIcon />
+          </IconButton>
+        </DialogTitle>
 
-          <DialogContent
-            sx={{
-              height: 550,
-              pt: 2,
-              px: 3,
-            }}
-          >
+        <DialogContent sx={{ p: 2, pt: "16px !important" }}>
+          <Box sx={{ height: 480, width: "100%" }}>
             <DataGrid
-              sx={{
-                height: '100%',
-                width: '100%',
-              }}
+              sx={gridSx}
               rows={envios}
               columns={columnsEnvios}
               getRowId={(row) => row.id}
+              density="compact"
+              showCellVerticalBorder
+              showColumnVerticalBorder
               checkboxSelection
               disableRowSelectionOnClick
+              hideFooterSelectedRowCount
+              localeText={{ ...LOCALE_TEXT_GRID, noRowsLabel: "No hay envíos abiertos" }}
               onRowSelectionModelChange={(selection) => {
                 setSelectedEnvio(selection[0] || null);
               }}
-              rowSelectionModel={
-                selectedEnvio
-                  ? [selectedEnvio]
-                  : []
-              }
+              rowSelectionModel={selectedEnvio ? [selectedEnvio] : []}
             />
-          </DialogContent>
+          </Box>
+        </DialogContent>
 
-          <DialogActions
-            sx={{
-              px: 3,
-              py: 2,
-              borderTop: '1px solid #e0e0e0',
-            }}
+        <DialogActions sx={{ px: 3, py: 2, borderTop: "1px solid #e0e0e0" }}>
+          <Button onClick={handleCloseEnvioModal} variant="outlined" sx={BTN_SX}>
+            Cancelar
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<LocalShippingOutlinedIcon />}
+            disabled={!selectedEnvio}
+            onClick={asignarFacturas}
+            sx={BTN_SX}
           >
-            <Button
-              onClick={handleCloseEnvioModal}
-              sx={{
-                textTransform: 'none',
-              }}
-            >
-              Cancelar
-            </Button>
-
-            <Button
-              variant="contained"
-              disabled={!selectedEnvio}
-              onClick={asignarFacturas}
-              sx={{
-                textTransform: 'none',
-                fontWeight: 600,
-              }}
-            >
-              Confirmar asignación
-            </Button>
-          </DialogActions>
-        </Dialog>
-      </div>
-    </div>
+            Confirmar asignación
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
   );
 };
 

@@ -49,6 +49,7 @@ import ConsolidadoDrawer from './ConsolidadoDrawer';
 import RetirosConsolidadoDrawer from './RetirosConsolidadoDrawer';
 import EnvioKpis, { calcularContenidoEnvio } from './EnvioKpis';
 import { columnaProducto, columnasProductoDetalle, gridCompactoProps } from './tablaCompacta';
+import { LogisticaDual, textoLogistica } from './logisticaUI';
 import EditNoteIcon from "@mui/icons-material/EditNote";
 import NoteAddIcon from "@mui/icons-material/NoteAdd";
 import Inventory2Icon from "@mui/icons-material/Inventory2";
@@ -62,6 +63,7 @@ import RefreshIcon from "@mui/icons-material/Refresh";
 import SummarizeOutlinedIcon from "@mui/icons-material/SummarizeOutlined";
 import ReportProblemOutlinedIcon from "@mui/icons-material/ReportProblemOutlined";
 import { ESTATUS_DANADO, motivoTexto } from "../Inventarios/Surtido/DanadosSurtido";
+import { buscarCandidatasUnion, darOrdenPorCompleta, puedeDarPorCompleta, unirOrdenes } from "../../../helpers/darOrdenPorCompleta";
 
 // ============================================================
 // Constantes de layout compartidas por los DataGrids del dashboard
@@ -730,7 +732,15 @@ const EnviosProgresoEmpaque = () => {
     const esFilaEditable = (row) =>
         row.estatus !== "empacada" && row.proforma_estatus === "pendiente";
 
-    const puedeEditarAEnviarFila = (row) => puedeEditarAEnviar && esFilaEditable(row);
+    // "Enviar a FULL" apagado (permitir_full = 0): A Enviar se queda en 0 y no
+    // se puede subir; hay que prenderlo en Publicaciones. Si una orden vieja
+    // ya traía cantidad, sí se deja bajarla.
+    const fullApagado = (row) => Number(row.permitir_full) !== 1;
+    const bloqueadaPorFull = (row) =>
+        fullApagado(row) && Number(row.cantidad_a_enviar || 0) <= 0;
+
+    const puedeEditarAEnviarFila = (row) =>
+        puedeEditarAEnviar && esFilaEditable(row) && !bloqueadaPorFull(row);
 
     const ordenesCols = [
         { field: "id", headerName: "#Orden Producción", flex: 1 },
@@ -739,27 +749,14 @@ const EnviosProgresoEmpaque = () => {
         ...columnasProductoDetalle,
         {
             field: "logistic_type",
-            headerName: "Logistica",
+            headerName: "Logística",
             flex: 1,
-            renderCell: (params) => {
-                const logisticType = params.value;
-                const permitir_full = params.row.permitir_full;
-
-                let color = "default";
-                let labelText = logisticType; // Variable local para almacenar el texto sin mutar params
-
-                // Manda el interruptor FULL de Publicaciones (permitir_full)
-                if (Number(permitir_full) === 1) {
-                    color = logisticType === "fulfillment" ? "success" : "error";
-                    labelText = logisticType === "fulfillment" ? "FULL" : "ME > FULL";
-                } else {
-                    color = "warning";
-                    labelText = logisticType === "fulfillment" ? "FULL deshab." : "ME";
-                }
-
-                // Usamos labelText en lugar de params.value
-                return <Chip label={labelText} size="small" color={color} />;
-            }
+            minWidth: 205,
+            // ML (logistic_type) + nuestro control ("Enviar a FULL" = permitir_full)
+            valueGetter: (value, row) => textoLogistica(value, row.permitir_full),
+            renderCell: (params) => (
+                <LogisticaDual logisticType={params.row.logistic_type} permitirFull={params.row.permitir_full} />
+            )
         },
         {
             field: "cantidad_mrp", headerName: "Cantidad MRP", flex: 1, minWidth: 140, type: "number",
@@ -779,6 +776,21 @@ const EnviosProgresoEmpaque = () => {
 
             cellClassName: (params) =>
                 puedeEditarAEnviarFila(params.row) ? "celdaEditable" : "celdaBloqueada",
+
+            renderCell: (params) => {
+                const valor = Math.round(Number(params.value ?? 0));
+                if (!fullApagado(params.row)) return valor;
+                return (
+                    <Tooltip
+                        arrow
+                        title={bloqueadaPorFull(params.row)
+                            ? '"Enviar a FULL" está apagado: no se envía. Para mandarlo, préndelo en Publicaciones.'
+                            : '"Enviar a FULL" está apagado: solo se puede bajar esta cantidad. Para subirla, préndelo en Publicaciones.'}
+                    >
+                        <span>{valor}</span>
+                    </Tooltip>
+                );
+            },
 
             renderEditCell: (params) => (
                 <GridEditInputCell
@@ -935,27 +947,14 @@ const EnviosProgresoEmpaque = () => {
         ...columnasProductoDetalle,
         {
             field: "logistic_type",
-            headerName: "Logistica",
+            headerName: "Logística",
             flex: 1,
-            renderCell: (params) => {
-                const logisticType = params.value;
-                const permitir_full = params.row.permitir_full;
-
-                let color = "default";
-                let labelText = logisticType; // Variable local para almacenar el texto sin mutar params
-
-                // Manda el interruptor FULL de Publicaciones (permitir_full)
-                if (Number(permitir_full) === 1) {
-                    color = logisticType === "fulfillment" ? "success" : "error";
-                    labelText = logisticType === "fulfillment" ? "FULL" : "ME > FULL";
-                } else {
-                    color = "warning";
-                    labelText = logisticType === "fulfillment" ? "FULL deshab." : "ME";
-                }
-
-                // Usamos labelText en lugar de params.value
-                return <Chip label={labelText} size="small" color={color} />;
-            }
+            minWidth: 205,
+            // ML (logistic_type) + nuestro control ("Enviar a FULL" = permitir_full)
+            valueGetter: (value, row) => textoLogistica(value, row.permitir_full),
+            renderCell: (params) => (
+                <LogisticaDual logisticType={params.row.logistic_type} permitirFull={params.row.permitir_full} />
+            )
         },
         { field: "cantidad_a_producir", headerName: "A Producir", flex: 1, type: "number", valueFormatter: (value) => Math.round(Number(value ?? 0)), },
         {
@@ -1223,6 +1222,15 @@ const EnviosProgresoEmpaque = () => {
             return oldRow;
         }
 
+        if (fullApagado(oldRow) && Number(newRow.cantidad_a_enviar) > Number(oldRow.cantidad_a_enviar || 0)) {
+            Swal.fire(
+                "Enviar a FULL apagado",
+                "Este producto no está habilitado para FULL. Para enviarlo, prende \"Enviar a FULL\" en Publicaciones.",
+                "warning"
+            );
+            return oldRow;
+        }
+
         try {
             await axios.put(
                 `${apiUrl}/produccion/actualizar/orden/${newRow.id}/cantidad-a-enviar`,
@@ -1484,9 +1492,104 @@ const EnviosProgresoEmpaque = () => {
             const customError = new Error(mensajeServidor);
             customError.details = detallesServidor; // Le inyectamos los detalles al error
 
-            mostrarAlertaError(customError);
+            const errorCode = error.response?.data?.error_code;
+            const ordenesConAccion = puedeDarPorCompleta(user)
+                ? await ordenesConAccionesProforma(errorCode, detallesServidor, grupo.proforma_id)
+                : [];
+
+            if (ordenesConAccion.length > 0) {
+                await mostrarErrorConAcciones(customError, ordenesConAccion, grupo.proforma_id);
+            } else {
+                mostrarAlertaError(customError);
+            }
 
         }
+    };
+
+    // Órdenes del 409/400 de proforma con su acción posible: unir (kit partido) o dar por completa.
+    const ordenesConAccionesProforma = async (errorCode, details, proformaId) => {
+        if (!['ORDENES_NO_RECIBIDAS', 'CUELLO_DE_BOTELLA'].includes(errorCode)) return [];
+        if (!Array.isArray(details)) return [];
+
+        const porOrden = new Map();
+        details.forEach((d) => {
+            const ordenId = Number(d?.orden_id || 0);
+            if (!ordenId) return;
+            if (!porOrden.has(ordenId)) porOrden.set(ordenId, { ordenId, mensajes: [], completar: false });
+            const item = porOrden.get(ordenId);
+            item.mensajes.push(d?.mensaje || '');
+            // En "no recibidas" solo las parciales se pueden dar por completas.
+            if (errorCode === 'CUELLO_DE_BOTELLA' || String(d?.estatus || '').toLowerCase() === 'parcial') {
+                item.completar = true;
+            }
+        });
+
+        const ordenes = [...porOrden.values()];
+        await Promise.all(ordenes.map(async (o) => {
+            const info = await buscarCandidatasUnion({ apiUrl, ordenId: o.ordenId, proformaId });
+            o.unir = (info?.candidatas || []).length > 0;
+        }));
+
+        return ordenes.filter((o) => o.unir || o.completar);
+    };
+
+    // Mismo aviso de error, con botones "Unir órdenes" / "Dar por completa" por orden.
+    const mostrarErrorConAcciones = async (error, ordenes, proformaId) => {
+        let accion = null;
+
+        const otrosDetalles = (Array.isArray(error.details) ? error.details : [])
+            .filter((d) => !ordenes.some((o) => o.ordenId === Number(d?.orden_id || 0)))
+            .map((d) => `<li>${typeof d === 'object' && d !== null ? (d.mensaje || JSON.stringify(d)) : d}</li>`)
+            .join('');
+
+        const boton = (tipo, ordenId, texto, color) => `
+            <button type="button" data-accion="${tipo}" data-orden="${ordenId}"
+                style="white-space:nowrap;background:${color};color:#fff;border:0;border-radius:6px;padding:6px 10px;font-size:0.82em;cursor:pointer">
+                ${texto}
+            </button>`;
+
+        const filas = ordenes.map((o) => `
+            <li style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #e0e0e0">
+                <span>${o.mensajes.filter(Boolean).join('<br/>') || `Orden #${o.ordenId}`}</span>
+                <span style="display:flex;gap:6px">
+                    ${o.unir ? boton('unir', o.ordenId, `Unir órdenes #${o.ordenId}`, '#1565c0') : ''}
+                    ${o.completar ? boton('completar', o.ordenId, `Dar por completa #${o.ordenId}`, '#ed6c02') : ''}
+                </span>
+            </li>`).join('');
+
+        await Swal.fire({
+            icon: 'warning',
+            title: 'No se pudo actualizar',
+            width: 820,
+            html: `
+                <p style="margin-bottom:10px">${error.message}</p>
+                <ul style="list-style:none;text-align:left;font-size:0.9em;background:#f8f9fa;padding:6px 14px;border-radius:5px;margin:0">
+                    ${filas}${otrosDetalles}
+                </ul>
+                <p style="margin-top:10px;font-size:0.82em;color:#666;text-align:left">
+                    <strong>Unir órdenes:</strong> el kit quedó partido en dos órdenes del mismo producto; junta los componentes en una.<br/>
+                    <strong>Dar por completa:</strong> asume que ya no llegará más de los componentes faltantes.<br/>
+                    Después vuelve a habilitar la proforma.
+                </p>`,
+            confirmButtonText: 'Cerrar',
+            confirmButtonColor: '#3085d6',
+            didOpen: (popup) => {
+                popup.querySelectorAll('button[data-accion]').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        accion = { tipo: btn.getAttribute('data-accion'), ordenId: Number(btn.getAttribute('data-orden')) };
+                        Swal.close();
+                    });
+                });
+            },
+        });
+
+        if (!accion) return;
+
+        const ok = accion.tipo === 'unir'
+            ? await unirOrdenes({ apiUrl, ordenId: accion.ordenId, proformaId })
+            : await darOrdenPorCompleta({ apiUrl, ordenId: accion.ordenId });
+
+        if (ok) await fetchPiezasYFacturas();
     };
 
     const handleHabilitarProforma = (grupo) => {

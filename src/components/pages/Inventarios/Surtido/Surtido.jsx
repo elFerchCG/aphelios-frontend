@@ -14,6 +14,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
 import ReportProblemOutlinedIcon from '@mui/icons-material/ReportProblemOutlined';
 import { DanadoDialog, HistorialDanados } from './DanadosSurtido';
+import { infoLogistica, LogisticaDual, LeyendaLogisticaDual } from '../../Envios/logisticaUI';
 
 // El Swal de "No se puede contar todavía" se dispara mientras el Modal de
 // asignar (FULL o No-FULL) sigue abierto; el Modal de MUI usa z-index 1300
@@ -105,69 +106,14 @@ const columnaPorKit = {
 };
 
 // ============================================================
-// Logística: ¿a dónde va la orden y qué pasa con lo que sobra?
-//
-// Manda el interruptor FULL de Publicaciones (permitir_full), no el
-// logistic_type de ML:
-//  - permitir_full = 1 y fulfillment         -> FULL.
-//  - permitir_full = 1 y otra logística      -> ME > FULL (se envía a FULL).
-//  - permitir_full = 0 y fulfillment         -> FULL deshabilitado (como ME).
-//  - permitir_full = 0 y otra logística      -> Mercado Envíos.
-//
+// Logística: se muestran las dos partes (ver ../../Envios/logisticaUI.jsx)
+//  - ML: logistic_type de Mercado Libre (FULL / ME).
+//  - Nuestro control: "Enviar a FULL" de Publicaciones (permitir_full).
 // Diferencia = lo que se arma (cantidad_parcial) − lo que se envía
-// (cantidad_a_enviar). Si va a FULL esa diferencia es EXCEDENTE; si no,
-// se guarda como stock de Mercado Envíos (ME).
+// (cantidad_a_enviar). Se clasifica por la logística de ML:
+// ML FULL -> Excedente; ML ME -> Se queda en ME. (Al activar la proforma
+// todo lo que sobra se sigue registrando en Control de excedentes.)
 // ============================================================
-const infoLogistica = (logisticType, permitirFull) => {
-    const esFulfillment = logisticType === 'fulfillment';
-    const vaAFull = Number(permitirFull) === 1;
-    const habilitadoFull = vaAFull && !esFulfillment;
-    const fullDeshabilitado = esFulfillment && !vaAFull;
-    return {
-        esFulfillment,
-        habilitadoFull,
-        fullDeshabilitado,
-        vaAFull,
-        logisticaActual: esFulfillment ? 'FULL' : 'Mercado Envíos',
-        destinoDiferencia: vaAFull ? 'Excedente' : 'Guardar en ME',
-    };
-};
-
-const LOGISTICA_UI = {
-    full: {
-        label: 'FULL',
-        color: 'success',
-        ayuda: 'La publicación es FULL: esta orden se envía a FULL. Lo que se arme de más se marca como excedente.',
-    },
-    meFull: {
-        label: 'ME > FULL',
-        color: 'info',
-        ayuda: 'La publicación hoy está en Mercado Envíos, pero está habilitada para enviarse a FULL. Lo que se arme de más se marca como excedente.',
-    },
-    fullOff: {
-        label: 'FULL deshabilitado',
-        color: 'warning',
-        ayuda: 'La publicación es FULL en Mercado Libre, pero el FULL está deshabilitado en Publicaciones: se trata como Mercado Envíos y no se envía. Lo que se arme se guarda en ME (no es excedente).',
-    },
-    me: {
-        label: 'Mercado Envíos',
-        color: 'warning',
-        ayuda: 'La publicación es Mercado Envíos y no está habilitada para FULL. Lo que se arme se guarda en ME (no es excedente).',
-    },
-};
-
-const claveLogistica = (info) => (info.vaAFull
-    ? (info.esFulfillment ? 'full' : 'meFull')
-    : (info.esFulfillment ? 'fullOff' : 'me'));
-
-const LogisticaChip = ({ logisticType, permitirFull, size = 'small' }) => {
-    const ui = LOGISTICA_UI[claveLogistica(infoLogistica(logisticType, permitirFull))];
-    return (
-        <Tooltip arrow title={ui.ayuda}>
-            <Chip size={size} color={ui.color} label={ui.label} sx={{ fontWeight: 700 }} />
-        </Tooltip>
-    );
-};
 
 // Leyenda arriba de la tabla de búsqueda por SKU.
 const LeyendaLogistica = () => (
@@ -176,18 +122,9 @@ const LeyendaLogistica = () => (
             <LocalShippingOutlinedIcon color="primary" fontSize="small" />
             ¿A dónde va cada orden y qué pasa con lo que sobra?
         </Typography>
-        <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' } }}>
-            {['full', 'meFull', 'me'].map((k) => (
-                <Stack key={k} direction="row" spacing={1} alignItems="flex-start">
-                    <Chip size="small" color={LOGISTICA_UI[k].color} label={LOGISTICA_UI[k].label} sx={{ fontWeight: 700, flexShrink: 0 }} />
-                    <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.3 }}>
-                        {LOGISTICA_UI[k].ayuda}
-                    </Typography>
-                </Stack>
-            ))}
-        </Box>
+        <LeyendaLogisticaDual />
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-            Fila verde = va a FULL · Fila roja = Mercado Envíos. "Diferencia" = lo que se arma − lo que se envía.
+            Fila verde = va a FULL · Fila roja = no va a FULL. "Diferencia" = lo que se arma − lo que se envía.
         </Typography>
     </Paper>
 );
@@ -198,7 +135,6 @@ const LeyendaLogistica = () => (
 const AyudaLogisticaOrden = ({ resumen, permitirFull }) => {
     if (!resumen) return null;
     const info = infoLogistica(resumen.logistic_type, permitirFull);
-    const ui = LOGISTICA_UI[claveLogistica(info)];
     const unidad = (n) => resumen.esKit
         ? `${n} ${n === 1 ? 'kit' : 'kits'}`
         : `${n} ${n === 1 ? 'producto' : 'productos'}`;
@@ -206,15 +142,17 @@ const AyudaLogisticaOrden = ({ resumen, permitirFull }) => {
     const enviar = Math.round(Number(resumen.cantidad_producto_a_enviar) || 0);
     const diferencia = Math.max(armar - enviar, 0);
 
+    // Lo que sobra se clasifica por la logística de ML
+    const destino = info.esFulfillment
+        ? 'son EXCEDENTE'
+        : 'se quedan en ME (igual se registran en Control de excedentes)';
     let textoDiferencia;
     if (diferencia === 0) {
-        textoDiferencia = 'Se envía todo lo que se arma: no hay excedente.';
-    } else if (info.vaAFull) {
-        textoDiferencia = `Se arman ${unidad(armar)} y se envían ${unidad(enviar)}: los ${unidad(diferencia)} restantes se marcan como EXCEDENTE.`;
-    } else if (enviar === 0) {
-        textoDiferencia = `No va a FULL: los ${unidad(armar)} que se arman se guardan en ME (no es excedente).`;
+        textoDiferencia = 'Se envía todo lo que se arma: no sobra nada.';
+    } else if (!info.vaAFull && enviar === 0) {
+        textoDiferencia = `No va a FULL: los ${unidad(armar)} que se arman ${destino}.`;
     } else {
-        textoDiferencia = `Se arman ${unidad(armar)} y se envían ${unidad(enviar)}: los ${unidad(diferencia)} restantes se guardan en ME (no es excedente).`;
+        textoDiferencia = `Se arman ${unidad(armar)} y se envían ${unidad(enviar)}: los ${unidad(diferencia)} restantes ${destino}.`;
     }
 
     return (
@@ -225,11 +163,9 @@ const AyudaLogisticaOrden = ({ resumen, permitirFull }) => {
         >
             <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 0.5 }}>
                 <Typography variant="subtitle2" fontWeight="bold">Logística:</Typography>
-                <Chip size="small" color={ui.color} label={ui.label} sx={{ fontWeight: 700 }} />
+                <LogisticaDual logisticType={resumen.logistic_type} permitirFull={permitirFull} conAyuda={false} />
                 <Typography variant="body2" color="text.secondary">
-                    Logística actual de la publicación: <b>{info.logisticaActual}</b>
-                    {info.habilitadoFull && ' · habilitada para enviarse a FULL'}
-                    {info.fullDeshabilitado && ' · FULL deshabilitado en Publicaciones'}
+                    Mercado Libre: <b>{info.logisticaActual}</b> · Enviar a FULL: <b>{info.vaAFull ? 'encendido' : 'apagado'}</b>
                 </Typography>
             </Stack>
             <Typography variant="body2">
@@ -268,8 +204,8 @@ const ResumenArmadoKPIs = ({ resumen, kits, permitirFull }) => {
     const enviar = Math.round(Number(resumen.cantidad_producto_a_enviar) || 0);
     const diferencia = Math.max(armar - enviar, 0);
     const empacada = Math.round(Number(resumen.cantidad_producto_empacada) || 0);
-    // Excedente si va a FULL (interruptor permitir_full = 1)
-    const esFull = infoLogistica(resumen.logistic_type, permitirFull).vaAFull;
+    // Lo que sobra: excedente si en ML es FULL; si es ME se queda en ME
+    const esFull = infoLogistica(resumen.logistic_type, permitirFull).esFulfillment;
 
     return (
         <>
@@ -288,11 +224,11 @@ const ResumenArmadoKPIs = ({ resumen, kits, permitirFull }) => {
                 label="Diferencia"
                 value={diferencia > 0 ? unidad(diferencia) : "Sin diferencia"}
                 color={diferencia > 0 ? "warning.main" : "text.secondary"}
-                detalle={diferencia > 0 ? (esFull ? "→ Excedente" : "→ guardar en ME") : null}
+                detalle={diferencia > 0 ? (esFull ? "→ Excedente" : "→ se queda en ME") : null}
                 tooltip={diferencia > 0
                     ? (esFull
-                        ? "Va a FULL: lo que se arma y no se envía se marca como excedente (localidad de Excedentes)."
-                        : "No va a FULL: lo que se arma y no se envía se guarda como stock de Mercado Envíos.")
+                        ? "En ML es FULL: lo que se arma y no se envía es excedente (localidad de Excedentes)."
+                        : "En ML es Mercado Envíos: lo que se arma y no se envía se queda en ME (igual se registra en Control de excedentes).")
                     : undefined}
             />
             {kits && (
@@ -1494,11 +1430,9 @@ const Surtido = () => {
                 const info = infoLogistica(params.value, params.row.permitir_full);
                 return (
                     <Stack spacing={0.5} alignItems="center" justifyContent="center" sx={{ height: "100%", width: "100%" }}>
-                        <LogisticaChip logisticType={params.value} permitirFull={params.row.permitir_full} />
+                        <LogisticaDual logisticType={params.value} permitirFull={params.row.permitir_full} direction="column" />
                         <Typography variant="caption" color="text.secondary" sx={{ textAlign: "center", lineHeight: 1.2, fontWeight: 500, whiteSpace: "normal" }}>
-                            {info.vaAFull
-                                ? (info.esFulfillment ? "Publicación en FULL" : "Hoy en ME · habilitada para FULL")
-                                : (info.esFulfillment ? "FULL deshabilitado · no se envía" : "No va a FULL")}
+                            Lo que sobra: {info.destinoSobrante}
                         </Typography>
                     </Stack>
                 );
@@ -1541,19 +1475,19 @@ const Surtido = () => {
                 return (
                     <Tooltip
                         arrow
-                        title={info.vaAFull
-                            ? `Se arman ${armar} y se envían ${enviar}: los ${params.value} restantes se marcan como excedente.`
-                            : `Se arman ${armar} y se envían ${enviar}: los ${params.value} restantes se guardan en ME (no es excedente).`}
+                        title={info.esFulfillment
+                            ? `En ML es FULL: se arman ${armar} y se envían ${enviar}; los ${params.value} restantes son excedente.`
+                            : `En ML es ME: se arman ${armar} y se envían ${enviar}; los ${params.value} restantes se quedan en ME (igual se registran en Control de excedentes).`}
                     >
                         <Stack spacing={0.5} alignItems="center" justifyContent="center" sx={{ height: "100%", width: "100%" }}>
                             <Chip
                                 size="small"
-                                color={info.vaAFull ? "warning" : "default"}
+                                color={info.esFulfillment ? "warning" : "default"}
                                 label={`+${params.value}`}
                                 sx={{ fontWeight: 700 }}
                             />
                             <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
-                                {info.destinoDiferencia}
+                                {info.destinoSobrante}
                             </Typography>
                         </Stack>
                     </Tooltip>

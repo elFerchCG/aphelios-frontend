@@ -1,6 +1,6 @@
 // [MULTICUENTA-ML] Pantalla "Stock compartido" (solo administradores).
-// Vínculos subcuenta -> producto, disponible contra Mercado Libre por cuenta,
-// historial de stock, notificaciones y anomalías.
+// [STOCK-VISUAL] Productos (una fila por MLMU, todo lo que sincroniza), historial con filtros y
+// paginación en servidor, detalle por producto, vínculos de subcuenta, notificaciones y anomalías.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
@@ -25,7 +25,6 @@ import Swal from "sweetalert2";
 
 import SyncAltOutlinedIcon from "@mui/icons-material/SyncAltOutlined";
 import LinkOutlinedIcon from "@mui/icons-material/LinkOutlined";
-import HistoryOutlinedIcon from "@mui/icons-material/HistoryOutlined";
 import NotificationsActiveOutlinedIcon from "@mui/icons-material/NotificationsActiveOutlined";
 import ReportProblemOutlinedIcon from "@mui/icons-material/ReportProblemOutlined";
 import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
@@ -38,6 +37,10 @@ import ReplayIcon from "@mui/icons-material/Replay";
 import CloudDownloadOutlinedIcon from "@mui/icons-material/CloudDownloadOutlined";
 
 import { mcGet, mcPatch, mcPost, mensajeError } from "./multicuentaApi";
+import { RESULTADOS_STOCK } from "./stockComun";
+import StockProductos from "./StockProductos";
+import StockHistorial from "./StockHistorial";
+import StockProductoDetalle from "./StockProductoDetalle";
 import {
   GRID_HEIGHT,
   PAGE_SIZE_OPTIONS,
@@ -59,14 +62,6 @@ const ESTADOS_VINCULO = {
   sin_destino: { label: "SKU sin destino", color: "error" },
   full: { label: "Full (no aplica)", color: "default" },
   pendiente: { label: "Pendiente", color: "default" },
-};
-
-const RESULTADOS_STOCK = {
-  actualizado: { label: "Actualizado", color: "success" },
-  simulado: { label: "Simulado", color: "info" },
-  sin_cambio: { label: "Sin cambio", color: "default" },
-  omitido: { label: "Omitido", color: "warning" },
-  error: { label: "Error", color: "error" },
 };
 
 const ESTADOS_NOTIF = {
@@ -111,28 +106,26 @@ const StockCompartido = () => {
   const [tab, setTab] = useState(0);
   const [resumen, setResumen] = useState(null);
   const [vinculos, setVinculos] = useState([]);
-  const [log, setLog] = useState([]);
+  const [detalle, setDetalle] = useState(null); // [STOCK-VISUAL] producto base abierto
+  const [recarga, setRecarga] = useState(0); // recarga las pestañas con paginación en servidor
   const [notifs, setNotifs] = useState([]);
   const [anomalias, setAnomalias] = useState([]);
   const [filtroEstado, setFiltroEstado] = useState("");
   const [filtroNotif, setFiltroNotif] = useState("");
-  const [filtroResultado, setFiltroResultado] = useState("");
   const [cargando, setCargando] = useState(false);
   const [trabajando, setTrabajando] = useState(false);
 
   const cargar = useCallback(async () => {
     setCargando(true);
     try {
-      const [r, v, l, n, a] = await Promise.all([
+      const [r, v, n, a] = await Promise.all([
         mcGet("/stock/resumen"),
         mcGet("/stock/vinculos", { estado: filtroEstado || undefined }),
-        mcGet("/stock/log", { resultado: filtroResultado || undefined, limite: 1000 }),
         mcGet("/notificaciones", { estado: filtroNotif || undefined }),
         mcGet("/anomalias"),
       ]);
       setResumen(r);
       setVinculos(v.filas || []);
-      setLog(l.filas || []);
       setNotifs(n.filas || []);
       setAnomalias(a.filas || []);
     } catch (e) {
@@ -140,7 +133,12 @@ const StockCompartido = () => {
     } finally {
       setCargando(false);
     }
-  }, [filtroEstado, filtroNotif, filtroResultado]);
+  }, [filtroEstado, filtroNotif]);
+
+  const actualizarTodo = () => {
+    setRecarga((x) => x + 1);
+    cargar();
+  };
 
   useEffect(() => {
     cargar();
@@ -151,6 +149,7 @@ const StockCompartido = () => {
     try {
       const r = await accion();
       await cargar();
+      setRecarga((x) => x + 1);
       Swal.fire({ icon: "success", title: titulo, html: mensajeOk(r), width: 600 });
     } catch (e) {
       Swal.fire("Error", await mensajeError(e), "error");
@@ -293,20 +292,6 @@ const StockCompartido = () => {
     },
   ];
 
-  const colLog = [
-    { field: "created_at", headerName: "Fecha", width: 140, valueFormatter: (v) => fecha(v) },
-    { field: "producto_id", headerName: "Producto base", width: 115 },
-    { field: "cuenta", headerName: "Cuenta", width: 150, renderCell: (p) => <CuentaChip nombre={p.value} principal={Number(p.row.cuenta_ml_id) === Number(resumen?.cuentas?.find((c) => c.tipo === "principal")?.id)} /> },
-    { field: "item_id", headerName: "MLM", width: 130 },
-    { field: "disponible", headerName: "Disponible", width: 95, type: "number" },
-    { field: "stock_ml_antes", headerName: "ML antes", width: 90, type: "number" },
-    { field: "stock_escrito", headerName: "Escrito", width: 85, type: "number" },
-    { field: "resultado", headerName: "Resultado", width: 120, renderCell: (p) => <EstadoChip valor={p.value} mapa={RESULTADOS_STOCK} /> },
-    { field: "modo", headerName: "Modo", width: 100 },
-    { field: "motivo", headerName: "Motivo", width: 130 },
-    { field: "error", headerName: "Detalle", flex: 1, minWidth: 200 },
-  ];
-
   const colNotif = [
     { field: "fecha_recibida", headerName: "Recibida", width: 140, valueFormatter: (v) => fecha(v) },
     { field: "cuenta", headerName: "Cuenta", width: 150, renderCell: (p) => (p.value ? <CuentaChip nombre={p.value} /> : "—") },
@@ -423,7 +408,7 @@ const StockCompartido = () => {
           </Tooltip>
           <Tooltip arrow title="Actualizar">
             <span>
-              <Button variant="outlined" size="small" startIcon={<RefreshIcon />} sx={botonSx} disabled={cargando} onClick={cargar}>
+              <Button variant="outlined" size="small" startIcon={<RefreshIcon />} sx={botonSx} disabled={cargando} onClick={actualizarTodo}>
                 Actualizar
               </Button>
             </span>
@@ -452,8 +437,11 @@ const StockCompartido = () => {
 
       {/* KPIs */}
       <Box sx={kpiGridSx}>
-        <KpiCard icon={LinkOutlinedIcon} color="#2e7d32" label="Publicaciones vinculadas">
-          <KpiValor valor={kpis.porEstado.vinculado || 0} detalle={`${kpis.porEstado.full || 0} Full sin sincronizar`} />
+        <KpiCard icon={LinkOutlinedIcon} color="#2e7d32" label="Productos sincronizados">
+          <KpiValor
+            valor={(Number(resumen?.productos_sincronizados?.vinculados || 0) + Number(resumen?.productos_sincronizados?.principal_sin_vinculo || 0)).toLocaleString("es-MX")}
+            detalle={`${Number(resumen?.productos_sincronizados?.vinculados || 0).toLocaleString("es-MX")} principal + Refa · ${Number(resumen?.productos_sincronizados?.principal_sin_vinculo || 0).toLocaleString("es-MX")} solo principal · ${Number(resumen?.productos_sincronizados?.excluidos_lista_negra || 0).toLocaleString("es-MX")} excluidos`}
+          />
         </KpiCard>
         <KpiCard icon={ReportProblemOutlinedIcon} color="#ed6c02" label="Por corregir en ML">
           <KpiValor valor={problemas} detalle={`${kpis.porEstado.sin_sku || 0} sin SELLER_SKU · ${kpis.porEstado.sin_destino || 0} sin destino`} />
@@ -461,7 +449,7 @@ const StockCompartido = () => {
         <KpiCard icon={Inventory2OutlinedIcon} color="#1976d2" label="Stock últimas 24 h">
           <KpiValor
             valor={(kpis.stock24.actualizado || 0) + (kpis.stock24.simulado || 0)}
-            detalle={`${kpis.stock24.actualizado || 0} escritos · ${kpis.stock24.simulado || 0} simulados · ${kpis.stock24.error || 0} errores`}
+            detalle={`${kpis.stock24.actualizado || 0} escritos · ${kpis.stock24.simulado || 0} simulados · ${kpis.stock24.activado || 0} activadas · ${kpis.stock24.error || 0} errores`}
           />
         </KpiCard>
         <KpiCard icon={SpeedOutlinedIcon} color={receptorCaido ? "#d32f2f" : "#6a1b9a"} label="Receptor de notificaciones">
@@ -474,18 +462,21 @@ const StockCompartido = () => {
 
       <Paper elevation={2} sx={{ borderRadius: 3, px: 1 }}>
         <Tabs value={tab} onChange={(e, v) => setTab(v)} variant="scrollable" allowScrollButtonsMobile>
-          <Tab label={`Vínculos (${vinculos.length})`} />
+          <Tab label="Productos" />
           <Tab label="Historial de stock" />
+          <Tab label={`Vínculos de subcuenta (${vinculos.length})`} />
           <Tab label={`Notificaciones (${notifs.length})`} />
           <Tab label={`Anomalías (${anomalias.length})`} />
         </Tabs>
       </Paper>
 
-      {tab === 0 && (
+      {tab === 0 && <StockProductos cuentas={resumen?.cuentas || []} onAbrir={setDetalle} recarga={recarga} />}
+
+      {tab === 2 && (
         <SectionCard
           icon={LinkOutlinedIcon}
           title="Publicaciones de subcuenta"
-          subtitle="Cada publicación se liga por su SELLER_SKU (MLMU de la principal) al producto base: el producto_id más viejo del MLMU."
+          subtitle="Cada publicación se liga por su SELLER_SKU (MLMU de la principal) al producto base: el producto_id más viejo del MLMU. Doble clic abre el detalle del producto."
           count={vinculos.length}
           actions={filtroSelect(filtroEstado, setFiltroEstado, ESTADOS_VINCULO, "Estado")}
         >
@@ -496,36 +487,16 @@ const StockCompartido = () => {
               columns={colVinculos}
               loading={cargando}
               getRowId={(r) => r.id}
+              onRowDoubleClick={(p) => p.row.producto_id && setDetalle(Number(p.row.producto_id))}
               localeText={{ ...LOCALE_TEXT_GRID, noRowsLabel: "Sin publicaciones de subcuenta. Usa «Descubrir publicaciones»." }}
             />
           </Box>
         </SectionCard>
       )}
 
-      {tab === 1 && (
-        <SectionCard
-          icon={HistoryOutlinedIcon}
-          title="Historial de stock"
-          subtitle="Cada lectura y escritura hacia Mercado Libre. En simulación se registra lo que se habría escrito."
-          count={log.length}
-          actions={filtroSelect(filtroResultado, setFiltroResultado, RESULTADOS_STOCK, "Resultado")}
-        >
-          <Box sx={{ height: GRID_HEIGHT, width: "100%" }}>
-            <DataGrid
-              {...gridComunProps}
-              rows={log}
-              columns={colLog}
-              loading={cargando}
-              getRowId={(r) => r.id}
-              getRowClassName={(p) => (p.row.resultado === "simulado" && p.row.stock_ml_antes !== p.row.stock_escrito ? "fila-diferencia" : "")}
-              sx={{ ...gridSx, "& .fila-diferencia": { bgcolor: "#fff8e1" } }}
-              localeText={{ ...LOCALE_TEXT_GRID, noRowsLabel: "Todavía no hay movimientos de stock." }}
-            />
-          </Box>
-        </SectionCard>
-      )}
+      {tab === 1 && <StockHistorial cuentas={resumen?.cuentas || []} onAbrirProducto={setDetalle} recarga={recarga} />}
 
-      {tab === 2 && (
+      {tab === 3 && (
         <SectionCard
           icon={NotificationsActiveOutlinedIcon}
           title="Notificaciones orders_v2"
@@ -560,7 +531,7 @@ const StockCompartido = () => {
         </SectionCard>
       )}
 
-      {tab === 3 && (
+      {tab === 4 && (
         <SectionCard
           icon={ReportProblemOutlinedIcon}
           title="Anomalías del sincronizador"
@@ -579,6 +550,8 @@ const StockCompartido = () => {
           </Box>
         </SectionCard>
       )}
+
+      <StockProductoDetalle base={detalle} onCerrar={() => setDetalle(null)} cuentas={resumen?.cuentas || []} alSincronizar={cargar} />
     </Box>
   );
 };

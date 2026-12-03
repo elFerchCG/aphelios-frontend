@@ -53,6 +53,9 @@ const ORIGEN_LABELS = {
     ventas_me: 'Ventas ME',
 };
 
+// Valor del filtro "Tipo de movimiento" para las salidas por cancelación de excedente.
+const CATEGORIA_CANCELACION_EXCEDENTE = 'cancelacion_excedente';
+
 const capitalize = (value) => (value ? value.charAt(0).toUpperCase() + value.slice(1) : '—');
 
 const BuscarOrdenes = ({ selectedOrder, openModal, setOpenModal }) => {
@@ -166,7 +169,9 @@ const BuscarOrdenes = ({ selectedOrder, openModal, setOpenModal }) => {
             filtered = filtered.filter((order) => order.estatus === estatusFilter);
         }
 
-        if (categoriaFilter) {
+        if (categoriaFilter === CATEGORIA_CANCELACION_EXCEDENTE) {
+            filtered = filtered.filter((order) => Number(order.es_cancelacion_excedente) === 1);
+        } else if (categoriaFilter) {
             filtered = filtered.filter((order) => order.categoria === categoriaFilter);
         }
 
@@ -209,7 +214,11 @@ const BuscarOrdenes = ({ selectedOrder, openModal, setOpenModal }) => {
             }
         }
         if (state.estatusFilter) params.estatus = state.estatusFilter;
-        if (state.categoriaFilter) params.categoria = state.categoriaFilter;
+        if (state.categoriaFilter === CATEGORIA_CANCELACION_EXCEDENTE) {
+            params.cancelacion_excedente = 'solo';
+        } else if (state.categoriaFilter) {
+            params.categoria = state.categoriaFilter;
+        }
         if (state.origenFilter) params.origen = state.origenFilter;
         if (state.startDate)
             params.fecha_inicio = formatISO(new Date(state.startDate), { representation: 'date' });
@@ -283,6 +292,17 @@ const BuscarOrdenes = ({ selectedOrder, openModal, setOpenModal }) => {
         }
     };
 
+    // Las salidas por cancelación de excedente no vienen en las últimas 50: se buscan en el historial.
+    const handleCategoriaChange = (e) => {
+        const value = e.target.value;
+        setCategoriaFilter(value);
+        if (value === CATEGORIA_CANCELACION_EXCEDENTE) {
+            handleBuscarHistorial({ categoriaFilter: value });
+        } else if (historyMode) {
+            setHistoryMode(false);
+        }
+    };
+
     const handleRowClick = (params) => {
         const selectedOrderId = params.row.id;
         if (typeof selectedOrder === 'function') {
@@ -301,8 +321,11 @@ const BuscarOrdenes = ({ selectedOrder, openModal, setOpenModal }) => {
         {
             field: 'categoria',
             headerName: 'Tipo de movimiento',
-            width: 160,
-            renderCell: (params) => capitalize(params.value),
+            width: 190,
+            renderCell: (params) =>
+                Number(params.row.es_cancelacion_excedente) === 1
+                    ? 'Salida · Cancel. excedente'
+                    : capitalize(params.value),
         },
         {
             field: 'estatus',
@@ -415,12 +438,15 @@ const BuscarOrdenes = ({ selectedOrder, openModal, setOpenModal }) => {
                                     <Select
                                         label="Tipo de movimiento"
                                         value={categoriaFilter}
-                                        onChange={(e) => setCategoriaFilter(e.target.value)}
+                                        onChange={handleCategoriaChange}
                                     >
                                         <MenuItem value="">Todos</MenuItem>
                                         <MenuItem value="entrada">Entrada</MenuItem>
                                         <MenuItem value="salida">Salida</MenuItem>
                                         <MenuItem value="transferencia">Transferencia</MenuItem>
+                                        <MenuItem value={CATEGORIA_CANCELACION_EXCEDENTE}>
+                                            Cancelación de excedentes
+                                        </MenuItem>
                                     </Select>
                                 </FormControl>
 
@@ -518,7 +544,7 @@ const BuscarOrdenes = ({ selectedOrder, openModal, setOpenModal }) => {
                     >
                         {historyMode
                             ? 'Resultados de la búsqueda en el historial completo de órdenes.'
-                            : 'Mostrando las últimas 50 órdenes registradas (no se incluyen canceladas). Usa "Buscar en todo el historial" para folios más antiguos o para ver canceladas.'}
+                            : 'Mostrando las últimas 50 órdenes registradas (sin canceladas ni salidas por cancelación de excedentes). Usa "Buscar en todo el historial" con folio o descripción, o el tipo "Cancelación de excedentes", para verlas.'}
                     </Typography>
 
                     <Box sx={{ width: '100%', flex: 1, minHeight: 0 }}>

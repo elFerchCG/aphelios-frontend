@@ -105,6 +105,8 @@ const FILTROS_INICIALES = {
   estatus: "",
   logistica: "",
   permitirFull: "",
+  sincronizar: "", // [SINCRONIZAR-STOCK]
+  reventa: "", // [REVENTA]
   stock: "",
   obsoleto: "",
   proveedor: "",
@@ -151,6 +153,28 @@ const OPCIONES_FILTRO = [
     key: "permitirFull",
     label: "Enviar a FULL",
     width: 155,
+    opciones: [
+      { value: "", label: "Todos" },
+      { value: "1", label: "Sí" },
+      { value: "0", label: "No" },
+    ],
+  },
+  // [REVENTA] ML: tags con resale_enabled
+  {
+    key: "reventa",
+    label: "Modelo de venta",
+    width: 160,
+    opciones: [
+      { value: "", label: "Todos" },
+      { value: "1", label: "Reventa" },
+      { value: "0", label: "Directa" },
+    ],
+  },
+  // [SINCRONIZAR-STOCK]
+  {
+    key: "sincronizar",
+    label: "Sincroniza stock",
+    width: 160,
     opciones: [
       { value: "", label: "Todos" },
       { value: "1", label: "Sí" },
@@ -380,6 +404,43 @@ const Publicaciones = () => {
       Swal.fire({
         title: "Error",
         text: error.response?.data?.message || "No se pudo actualizar FULL",
+        icon: "error",
+        timer: 5000,
+        showCloseButton: true,
+      });
+    }
+  };
+
+  // [SINCRONIZAR-STOCK] Cambia todas las opciones del MLMU (el sincronizador excluye el MLMU completo)
+  const sincroniza = (v) => v == null || Number(v) !== 0;
+
+  const handleToggleSincronizar = async (row, checked) => {
+    const valor = checked ? 1 : 0;
+    const anterior = sincroniza(row.sincronizar_stock) ? 1 : 0;
+    const mismoGrupo = (r) =>
+      row.user_product_id ? r.user_product_id === row.user_product_id : r.producto_id === row.producto_id;
+    const aplicar = (v) => setRows((prev) => prev.map((r) => (mismoGrupo(r) ? { ...r, sincronizar_stock: v } : r)));
+
+    aplicar(valor);
+    try {
+      const response = await axios.put(
+        `${apiUrl}/productos/sincronizar_stock/${row.producto_id}`,
+        { sincronizar_stock: valor },
+        { headers: authHeaders() }
+      );
+      Swal.fire({
+        toast: true,
+        position: "top-end",
+        icon: "success",
+        title: response?.data?.message || "Actualizado",
+        timer: 4000,
+        showConfirmButton: false,
+      });
+    } catch (error) {
+      aplicar(anterior);
+      Swal.fire({
+        title: "Error",
+        text: error.response?.data?.message || "No se pudo actualizar la sincronización de stock",
         icon: "error",
         timer: 5000,
         showCloseButton: true,
@@ -716,6 +777,59 @@ const Publicaciones = () => {
         },
       },
       {
+        // [REVENTA] Opción de venta con reventa habilitada en ML (tags: resale_enabled)
+        field: "reventa",
+        headerName: "Modelo de venta",
+        width: 140,
+        renderCell: (params) =>
+          Number(params.value) === 1 ? (
+            <Tooltip arrow title="ML: reventa habilitada (resale_enabled). Se actualiza en la corrida diaria de publicaciones.">
+              <Chip
+                size="small"
+                label="Reventa"
+                sx={{ fontWeight: 700, bgcolor: "#fff8e1", color: "#8d6e00", border: "1px solid #f0c000" }}
+              />
+            </Tooltip>
+          ) : (
+            <Chip size="small" label="Directa" variant="outlined" sx={{ fontWeight: 600 }} />
+          ),
+      },
+      {
+        // [SINCRONIZAR-STOCK] Vacío = sí (igual que el sincronizador)
+        field: "sincronizar_stock",
+        headerName: "Sincroniza stock",
+        width: 145,
+        renderCell: (params) => {
+          const activo = sincroniza(params.value);
+          const estado = activo
+            ? "Sí: el sincronizador escribe en ML el disponible del almacén (y activa si está pausada)."
+            : "No: el sincronizador no toca esta publicación; ML conserva el último stock.";
+          return (
+            <Tooltip
+              arrow
+              title={
+                editableFull
+                  ? `${estado} Aplica a todas las opciones de venta del MLMU.`
+                  : `${estado} Solo administrador, Desarrollador y Planeador pueden cambiarlo.`
+              }
+            >
+              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, height: "100%" }}>
+                <Switch
+                  size="small"
+                  checked={activo}
+                  disabled={!editableFull}
+                  color="primary"
+                  onChange={(e) => handleToggleSincronizar(params.row, e.target.checked)}
+                />
+                <Typography variant="caption" sx={{ fontWeight: 700, color: activo ? "primary.main" : "text.secondary" }}>
+                  {activo ? "Sí" : "No"}
+                </Typography>
+              </Box>
+            </Tooltip>
+          );
+        },
+      },
+      {
         field: "producto_obsoleto",
         headerName: "Obsoleto",
         width: 110,
@@ -773,6 +887,10 @@ const Publicaciones = () => {
         return ESTATUS[v]?.label || v || "";
       case "logistic_type":
         return v ? (esFull(v) ? "FULL" : "ME") : "";
+      case "sincronizar_stock": // [SINCRONIZAR-STOCK]
+        return v == null || Number(v) !== 0 ? "Sí" : "No";
+      case "reventa": // [REVENTA]
+        return Number(v) === 1 ? "Reventa" : "Directa";
       case "permitir_full":
       case "producto_obsoleto":
       case "free_shipping":

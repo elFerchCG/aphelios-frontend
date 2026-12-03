@@ -26,6 +26,7 @@ import FullScreenLoader from "../../../components/loaders/FullScreenLoader";
 import InfoOutlined from "@mui/icons-material/InfoOutlined";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import GenerarPedidoDialog from "./GenerarPedidoDialog";
+import { LogisticaDual, textoLogistica } from "../Envios/logisticaUI";
 
 // Texto del loader según la fase que reporta el backend (MRP/pedidoProveedor.js).
 const FASES_PEDIDO = {
@@ -964,11 +965,12 @@ const MrpSimple = () => {
     {
       field: "logistic_type",
       headerName: "Logística",
-      minWidth: 100,
-      renderCell: (params) => {
-        // Manda el interruptor FULL de Publicaciones (permitir_full)
-        return Number(params.row.permitir_full) === 1 ? "FULL" : "ME";
-      },
+      minWidth: 205,
+      // ML (logistic_type) + nuestro control ("Enviar a FULL" = permitir_full)
+      valueGetter: (value, row) => textoLogistica(value, row.permitir_full),
+      renderCell: (params) => (
+        <LogisticaDual logisticType={params.row.logistic_type} permitirFull={params.row.permitir_full} />
+      ),
     },
     {
       field: "permitir_full",
