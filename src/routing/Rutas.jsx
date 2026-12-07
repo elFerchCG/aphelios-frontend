@@ -115,10 +115,16 @@ import RpaFullCrossDocking from "../components/pages/RpaFull/RpaFullCrossDocking
 import Soporte from "../components/pages/Soporte/Soporte";
 
 // ==============================
+// ADMINISTRACIÓN DE PERMISOS
+// ==============================
+import PermisosAdminPage from "../components/permisos/pages/PermisosAdminPage";
+
+// ==============================
 // OTROS
 // ==============================
 import BarraLateral from "../components/layout/BarraLateral";
 import PaginaEnDesarrollo from "../components/common/PaginaEnDesarrollo";
+import PermissionRoute from "./PermissionRoute";
 
 const Rutas = () => {
   /*
@@ -229,8 +235,10 @@ const Rutas = () => {
         <Route
           path="/componentes"
           element={
-            <ProtectedRoute allowedRoles={rolesMarketing}>
-              <Componentes />
+            <ProtectedRoute>
+              <PermissionRoute permiso="publicaciones.componentes.ver">
+                <Componentes />
+              </PermissionRoute>
             </ProtectedRoute>
           }
         />
@@ -298,7 +306,9 @@ const Rutas = () => {
         <Route
           path="/recepcion-pedidos"
           element={
-            <ProtectedRoute allowedRoles={["administrador", "Planeador", "Almacenista"]}>
+            <ProtectedRoute
+              allowedRoles={["administrador", "Planeador", "Almacenista"]}
+            >
               <RecepcionPedidos />
             </ProtectedRoute>
           }
@@ -698,6 +708,20 @@ const Rutas = () => {
           element={
             <ProtectedRoute allowedRoles={rolesAdministracion}>
               <AvisosAdmin />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* =====================================================
+    ADMINISTRACIÓN DE PERMISOS
+    Administrador y Desarrollador
+====================================================== */}
+
+        <Route
+          path="/administracionPermisos"
+          element={
+            <ProtectedRoute allowedRoles={rolesAdministracion}>
+              <PermisosAdminPage />
             </ProtectedRoute>
           }
         />

@@ -15,6 +15,8 @@ import {
 import StorefrontOutlinedIcon from "@mui/icons-material/StorefrontOutlined";
 import OpenInNewOutlinedIcon from "@mui/icons-material/OpenInNewOutlined";
 import ImageOutlinedIcon from "@mui/icons-material/ImageOutlined";
+import AccountTreeOutlinedIcon from "@mui/icons-material/AccountTreeOutlined";
+import LinkOutlinedIcon from "@mui/icons-material/LinkOutlined";
 
 import DetailField from "./DetailField";
 import RelacionMercadoLibreSelector from "./RelacionMercadoLibreSelector";
@@ -24,6 +26,25 @@ import {
   getNombreCuenta,
   getItemsRelacion,
 } from "./productoDetalleHelpers";
+
+const getTipoVinculacion = (item) => {
+  const conocido = typeof item?.catalog_listing === "boolean" ||
+    item?.catalog_listing === 0 || item?.catalog_listing === 1;
+  if (!conocido || !Array.isArray(item?.item_relations)) {
+    return { titulo: "Vinculación no disponible", descripcion: "No hay datos suficientes para determinar las relaciones de esta publicación.", color: "default", fondo: "action.hover", borde: "divider" };
+  }
+  const vinculada = item.item_relations.length > 0;
+  if (Boolean(item.catalog_listing)) {
+    return {
+      titulo: vinculada ? "Publicación de catálogo vinculada" : "Publicación de catálogo sin vínculos registrados",
+      descripcion: vinculada ? "Esta publicación de catálogo está enlazada con otra publicación." : "Es una publicación de catálogo y no tiene otras publicaciones relacionadas registradas.",
+      color: "info", fondo: "rgba(33, 150, 243, 0.055)", borde: "rgba(33, 150, 243, 0.25)",
+    };
+  }
+  return vinculada
+    ? { titulo: "Publicación tradicional vinculada", descripcion: "Esta publicación tradicional está enlazada con otra publicación.", color: "success", fondo: "rgba(46, 160, 105, 0.055)", borde: "rgba(46, 160, 105, 0.25)" }
+    : { titulo: "Publicación tradicional independiente", descripcion: "Esta publicación tradicional no tiene otras publicaciones relacionadas registradas.", color: "default", fondo: "action.hover", borde: "divider" };
+};
 
 const ProductoDetalleMercadoLibre = ({
   relaciones = [],
@@ -458,7 +479,14 @@ const ProductoDetalleMercadoLibre = ({
                                 }}
                               >
                                 <Chip
-                                  label={item.status || "Sin estado"}
+                                  label={item.catalog_listing ? "Catálogo" : "Tradicional"}
+                                  size="small"
+                                  color={item.catalog_listing ? "info" : "default"}
+                                  variant="outlined"
+                                />
+
+                                <Chip
+                                  label={({ active: "Activo", paused: "Pausado", closed: "Cerrado", under_review: "En revisión" })[item.status] || item.status || "Sin estado"}
                                   size="small"
                                   variant="outlined"
                                 />
@@ -502,6 +530,108 @@ const ProductoDetalleMercadoLibre = ({
                             </Tooltip>
                           )}
                         </Stack>
+
+                        {/* CLASIFICACIÓN VISUAL DE LA PUBLICACIÓN */}
+                        <Box
+                          sx={{
+                            mt: 1.5,
+                            px: 1.5,
+                            py: 1.25,
+                            borderRadius: 1.5,
+                            border: "1px solid",
+                            borderColor: getTipoVinculacion(item).borde,
+                            bgcolor: getTipoVinculacion(item).fondo,
+                          }}
+                        >
+                          <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
+                            <LinkOutlinedIcon fontSize="small" color="action" />
+                            <Typography variant="body2" fontWeight={700}>
+                              {getTipoVinculacion(item).titulo}
+                            </Typography>
+                            <Chip
+                              size="small"
+                              variant="outlined"
+                              color={getTipoVinculacion(item).color}
+                              label={Array.isArray(item.item_relations)
+                                ? item.item_relations.length > 0
+                                  ? `${item.item_relations.length} vínculo${item.item_relations.length === 1 ? "" : "s"}`
+                                  : "Sin vínculos"
+                                : "Sin datos"}
+                            />
+                          </Stack>
+                          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                            {getTipoVinculacion(item).descripcion}
+                          </Typography>
+                        </Box>
+
+                        {/* RELACIONES ENTRE PUBLICACIONES */}
+                        {Array.isArray(item.item_relations) &&
+                          item.item_relations.length > 0 && (
+                            <Box
+                              sx={{
+                                mt: 2,
+                                pt: 2,
+                                borderTop: "1px solid",
+                                borderColor: "divider",
+                              }}
+                            >
+                              <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+                                <AccountTreeOutlinedIcon fontSize="small" color="primary" />
+                                <Typography variant="body2" fontWeight={700}>
+                                  Publicaciones relacionadas ({item.item_relations.length})
+                                </Typography>
+                              </Stack>
+
+                              <Stack spacing={1}>
+                                {item.item_relations.map((relacionItem, indice) => {
+                                  const publicacionVinculada = relacionesConItems
+                                    .flatMap((grupo) => grupo.items)
+                                    .find((publicacion) =>
+                                      String(publicacion.item_id) === String(relacionItem.id) &&
+                                      String(publicacion.cuenta_ml_id) === String(item.cuenta_ml_id)
+                                    );
+
+                                  return (
+                                    <Stack
+                                      key={`${relacionItem.id}-${relacionItem.variation_id ?? ""}-${indice}`}
+                                      direction={{ xs: "column", sm: "row" }}
+                                      alignItems={{ xs: "flex-start", sm: "center" }}
+                                      spacing={1}
+                                      sx={{ p: 1.25, borderRadius: 1, bgcolor: "action.hover" }}
+                                    >
+                                      <Typography variant="body2" fontWeight={600}>
+                                        {relacionItem.id}
+                                      </Typography>
+                                      {publicacionVinculada && (
+                                        <Chip
+                                          label={publicacionVinculada.catalog_listing ? "Catálogo" : "Tradicional"}
+                                          size="small"
+                                          variant="outlined"
+                                        />
+                                      )}
+                                      {relacionItem.variation_id != null && (
+                                        <Chip label={`Variación: ${relacionItem.variation_id}`} size="small" variant="outlined" />
+                                      )}
+                                      {relacionItem.stock_relation != null && (
+                                        <Chip label={`Relación de stock: ${relacionItem.stock_relation}`} size="small" variant="outlined" />
+                                      )}
+                                      {publicacionVinculada?.permalink && (
+                                        <Tooltip title="Abrir publicación relacionada">
+                                          <IconButton
+                                            size="small"
+                                            color="primary"
+                                            onClick={() => window.open(publicacionVinculada.permalink, "_blank", "noopener,noreferrer")}
+                                          >
+                                            <OpenInNewOutlinedIcon fontSize="small" />
+                                          </IconButton>
+                                        </Tooltip>
+                                      )}
+                                    </Stack>
+                                  );
+                                })}
+                              </Stack>
+                            </Box>
+                          )}
                       </Paper>
                     ))}
                   </Stack>

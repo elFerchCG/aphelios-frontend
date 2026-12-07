@@ -54,6 +54,8 @@ import SupportAgentOutlinedIcon from "@mui/icons-material/SupportAgentOutlined";
 import ConfirmationNumberOutlinedIcon from "@mui/icons-material/ConfirmationNumberOutlined";
 import AnalyticsOutlinedIcon from "@mui/icons-material/AnalyticsOutlined";
 
+import AdminPanelSettingsOutlinedIcon from "@mui/icons-material/AdminPanelSettingsOutlined";
+
 // [MULTICUENTA-ML]
 import CloudSyncOutlinedIcon from "@mui/icons-material/CloudSyncOutlined";
 // [/MULTICUENTA-ML]
@@ -105,7 +107,7 @@ export const navigationConfig = [
         label: "Componentes",
         icon: CategoryOutlinedIcon,
         path: "/componentes",
-        roles: ["administrador", "Planeador", "Marketing", "Desarrollador"],
+        permiso: "publicaciones.componentes.ver",
       },
       {
         label: "Billetes",
@@ -265,7 +267,7 @@ export const navigationConfig = [
           "Marketing",
           "Coordinador comercial",
           "Lider Marketing",
-          "Desarrollador"
+          "Desarrollador",
         ],
       },
 
@@ -295,7 +297,12 @@ export const navigationConfig = [
         label: "Performance Comercial",
         icon: QueryStatsOutlinedIcon,
         path: "/performanceComercial",
-        roles: ["administrador", "Lider Marketing", "Coordinador comercial", "Desarrollador"],
+        roles: [
+          "administrador",
+          "Lider Marketing",
+          "Coordinador comercial",
+          "Desarrollador",
+        ],
       },
       {
         label: "Bitácora de Publicaciones",
@@ -368,6 +375,12 @@ export const navigationConfig = [
         label: "Avisos",
         icon: NotificationsActiveOutlinedIcon,
         path: "/avisos",
+        roles: ["administrador", "Desarrollador"],
+      },
+      {
+        label: "Administración de permisos",
+        icon: AdminPanelSettingsOutlinedIcon,
+        path: "/administracionPermisos",
         roles: ["administrador", "Desarrollador"],
       },
       {
