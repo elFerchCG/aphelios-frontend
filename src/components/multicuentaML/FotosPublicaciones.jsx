@@ -11,7 +11,9 @@ import {
   Button,
   Chip,
   Dialog,
+  DialogActions,
   DialogContent,
+  DialogTitle,
   Drawer,
   FormControlLabel,
   IconButton,
@@ -30,7 +32,6 @@ import {
 } from "@mui/material";
 import { DataGrid } from "@mui/x-data-grid";
 import dayjs from "dayjs";
-import Swal from "sweetalert2";
 import PhotoLibraryOutlinedIcon from "@mui/icons-material/PhotoLibraryOutlined";
 import CloudUploadOutlinedIcon from "@mui/icons-material/CloudUploadOutlined";
 import TuneOutlinedIcon from "@mui/icons-material/TuneOutlined";
@@ -86,6 +87,40 @@ const ESTADOS_CAMBIO = {
 
 const FILTRO_INICIAL = { q: "", estado: "", logistica: "", carga: "", modificadas: "" };
 const fecha = (v) => (v ? dayjs(v).format("DD/MM/YYYY HH:mm") : "");
+
+// [FOTOS-PUB] Todo vive dentro del Dialog fullScreen del Publicador (z-index modal 1300): SweetAlert (1060)
+// y el Drawer (1200) quedaban por debajo. Confirmaciones con Dialog de MUI y capas por encima del modal.
+const Z_EDITOR = (t) => t.zIndex.modal + 1;
+const Z_VISOR = (t) => t.zIndex.modal + 2;
+
+/** Confirmación con Dialog de MUI: const ok = await confirmar({ titulo, mensaje, boton }). */
+function useConfirmar() {
+  const [op, setOp] = useState(null);
+  const confirmar = useCallback((o) => new Promise((resolve) => setOp({ ...o, resolve })), []);
+  const cerrar = (valor) => {
+    op?.resolve(valor);
+    setOp(null);
+  };
+  const dialogo = (
+    <Dialog open={Boolean(op)} onClose={() => cerrar(false)} maxWidth="xs" fullWidth sx={{ zIndex: Z_VISOR }}>
+      <DialogTitle sx={{ fontWeight: 700 }}>{op?.titulo}</DialogTitle>
+      <DialogContent>
+        <Typography variant="body2" component="div">
+          {op?.mensaje}
+        </Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button color="inherit" onClick={() => cerrar(false)} sx={botonSx}>
+          Cancelar
+        </Button>
+        <Button variant="contained" color={op?.color || "primary"} onClick={() => cerrar(true)} sx={botonSx}>
+          {op?.boton || "Aceptar"}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+  return [confirmar, dialogo];
+}
 
 /** Mismo cálculo que el backend: cómo quedarían las fotos. */
 function calcular(actuales, modo, posicion, nueva, max) {
@@ -164,7 +199,7 @@ const Tira = ({ fotos, onVer, tam }) => (
 // ---------------------------------------------------------------------------
 // Edición individual
 // ---------------------------------------------------------------------------
-const EditorFotos = ({ fila, destino, destinoNombre, max, onCerrar, onGuardado, onVer }) => {
+const EditorFotos = ({ fila, destino, destinoNombre, max, onCerrar, onGuardado, onVer, avisar }) => {
   const [fotos, setFotos] = useState([]);
   const [trabajando, setTrabajando] = useState(false);
   const inputRef = useRef(null);
@@ -184,8 +219,8 @@ const EditorFotos = ({ fila, destino, destinoNombre, max, onCerrar, onGuardado, 
 
   const alElegir = async (archivo) => {
     if (!archivo) return;
-    if (!/^image\/(jpe?g|png)$/i.test(archivo.type)) return Swal.fire("Formato", "Solo JPG o PNG.", "warning");
-    if (archivo.size > MAX_BYTES_IMAGEN) return Swal.fire("Muy pesada", "Máximo 10 MB.", "warning");
+    if (!/^image\/(jpe?g|png)$/i.test(archivo.type)) return avisar("warning", "Solo se aceptan imágenes JPG o PNG.");
+    if (archivo.size > MAX_BYTES_IMAGEN) return avisar("warning", "La imagen pesa más de 10 MB.");
     setTrabajando(true);
     try {
       const fd = new FormData();
@@ -202,7 +237,7 @@ const EditorFotos = ({ fila, destino, destinoNombre, max, onCerrar, onGuardado, 
         return x;
       });
     } catch (e) {
-      Swal.fire("Error", await mensajeError(e, "No se pudo subir la imagen."), "error");
+      avisar("error", await mensajeError(e, "No se pudo subir la imagen."));
     } finally {
       setTrabajando(false);
     }
@@ -216,8 +251,8 @@ const EditorFotos = ({ fila, destino, destinoNombre, max, onCerrar, onGuardado, 
     });
 
   const guardar = async () => {
-    if (!vivas.length) return Swal.fire("Sin fotos", "La publicación debe quedar con al menos una foto.", "warning");
-    if (vivas.length > max) return Swal.fire("Demasiadas fotos", `Máximo ${max} fotos.`, "warning");
+    if (!vivas.length) return avisar("warning", "La publicación debe quedar con al menos una foto.");
+    if (vivas.length > max) return avisar("warning", `Máximo ${max} fotos.`);
     setTrabajando(true);
     try {
       await mcPost("/portadas/fotos/manual", {
@@ -229,14 +264,14 @@ const EditorFotos = ({ fila, destino, destinoNombre, max, onCerrar, onGuardado, 
       });
       onGuardado();
     } catch (e) {
-      Swal.fire("Error", await mensajeError(e, "No se pudieron guardar las fotos."), "error");
+      avisar("error", await mensajeError(e, "No se pudieron guardar las fotos."));
     } finally {
       setTrabajando(false);
     }
   };
 
   return (
-    <Drawer anchor="right" open={Boolean(fila)} onClose={onCerrar} PaperProps={{ sx: { width: { xs: "100%", md: "min(960px, 92vw)" }, bgcolor: "#f5f7fa" } }}>
+    <Drawer anchor="right" open={Boolean(fila)} onClose={onCerrar} sx={{ zIndex: Z_EDITOR }} PaperProps={{ sx: { width: { xs: "100%", md: "min(960px, 92vw)" }, bgcolor: "#f5f7fa" } }}>
       <input
         ref={inputRef}
         type="file"
@@ -338,6 +373,7 @@ const OPERACION_TEXTO = (r) =>
     : { portada: "Reemplazar portada", insertar: "Insertar de portada", final: "Agregar al final", manual: "Edición manual" }[r.operacion] || r.operacion;
 
 const ColaHistorial = ({ destino, visible, avisar, onVer, recarga }) => {
+  const [confirmar, dialogoConfirmar] = useConfirmar();
   const [filas, setFilas] = useState([]);
   const [total, setTotal] = useState(0);
   const [conteo, setConteo] = useState({});
@@ -378,15 +414,17 @@ const ColaHistorial = ({ destino, visible, avisar, onVer, recarga }) => {
 
   const revertibles = filas.filter((f) => seleccion.includes(f.id) && f.puede_revertir);
   const revertir = async () => {
-    const conf = await Swal.fire({
-      icon: "warning",
-      title: "Revertir",
-      html: `Se regresan las fotos que había antes en <b>${revertibles.length}</b> publicación(es).`,
-      showCancelButton: true,
-      confirmButtonText: "Revertir",
-      cancelButtonText: "Cancelar",
+    const ok = await confirmar({
+      titulo: "Revertir",
+      mensaje: (
+        <>
+          Se regresan las fotos que había antes en <b>{revertibles.length}</b> publicación(es).
+        </>
+      ),
+      boton: "Revertir",
+      color: "warning",
     });
-    if (!conf.isConfirmed) return;
+    if (!ok) return;
     try {
       const r = await mcPost("/portadas/fotos/cambios/revertir", { cuentaMlId: destino, ids: revertibles.map((f) => f.id) });
       avisar("info", `${r.encolados} cambio(s) en cola para revertir.`);
@@ -505,6 +543,7 @@ const ColaHistorial = ({ destino, visible, avisar, onVer, recarga }) => {
           localeText={{ ...LOCALE_TEXT_GRID, noRowsLabel: "Todavía no hay cambios de fotos." }}
         />
       </Box>
+      {dialogoConfirmar}
     </SectionCard>
   );
 };
@@ -528,6 +567,7 @@ const FotosPublicaciones = ({ destino, destinoNombre, visible, avisar }) => {
   const [verUrl, setVerUrl] = useState(null);
   const [recargaHist, setRecargaHist] = useState(0);
   const inputRef = useRef(null);
+  const [confirmar, dialogoConfirmar] = useConfirmar();
 
   const cargar = useCallback(
     async (silencioso = false) => {
@@ -604,15 +644,19 @@ const FotosPublicaciones = ({ destino, destinoNombre, visible, avisar }) => {
   // ---- Aplicar
   const textoModo = modo === "posicion" ? `Reemplazar la foto ${posicion}` : MODOS[modo].label;
   const aplicar = async ({ claves = null, limite = null, cuantas }) => {
-    const conf = await Swal.fire({
-      icon: "question",
-      title: limite ? `Prueba con ${limite}` : "Aplicar imágenes",
-      html: `Se pondrán en cola <b>${cuantas}</b> publicación(es) de <b>${destinoNombre}</b> con: <b>${textoModo}</b>.<br/><br/>Se guardan las fotos de antes para poder revertir.`,
-      showCancelButton: true,
-      confirmButtonText: "Aplicar",
-      cancelButtonText: "Cancelar",
+    const ok = await confirmar({
+      titulo: limite ? `Prueba con ${limite}` : "Aplicar imágenes",
+      mensaje: (
+        <>
+          Se pondrán en cola <b>{cuantas.toLocaleString("es-MX")}</b> publicación(es) de <b>{destinoNombre}</b> con: <b>{textoModo}</b>.
+          <br />
+          <br />
+          Se guardan las fotos de antes para poder revertir.
+        </>
+      ),
+      boton: "Aplicar",
     });
-    if (!conf.isConfirmed) return;
+    if (!ok) return;
     setTrabajando(true);
     try {
       const r = await mcPost("/portadas/fotos/aplicar", { cuentaMlId: destino, claves, filtros: claves ? null : aplicado, modo, posicion, limite });
@@ -634,15 +678,19 @@ const FotosPublicaciones = ({ destino, destinoNombre, visible, avisar }) => {
     const elegidas = datos.filas.filter((f) => seleccion.includes(f.clave) && f.carga);
     const todas = !elegidas.length;
     const cuantas = todas ? datos.con_carga : elegidas.length;
-    const conf = await Swal.fire({
-      icon: "warning",
-      title: "Quitar imágenes cargadas",
-      html: `Se quitan las imágenes cargadas de <b>${cuantas}</b> publicación(es) ${todas ? "del filtro actual" : "seleccionadas"}.<br/>No cambia nada en Mercado Libre.`,
-      showCancelButton: true,
-      confirmButtonText: "Quitar",
-      cancelButtonText: "Cancelar",
+    const ok = await confirmar({
+      titulo: "Quitar imágenes cargadas",
+      mensaje: (
+        <>
+          Se quitan las imágenes cargadas de <b>{cuantas.toLocaleString("es-MX")}</b> publicación(es) {todas ? "del filtro actual" : "seleccionadas"}.
+          <br />
+          No cambia nada en Mercado Libre.
+        </>
+      ),
+      boton: "Quitar",
+      color: "warning",
     });
-    if (!conf.isConfirmed) return;
+    if (!ok) return;
     try {
       const r = await mcPost("/portadas/fotos/cargas/quitar", { cuentaMlId: destino, claves: todas ? null : elegidas.map((f) => f.clave), filtros: todas ? aplicado : null });
       avisar("info", `${r.quitadas} imagen(es) quitadas.`);
@@ -783,7 +831,7 @@ const FotosPublicaciones = ({ destino, destinoNombre, visible, avisar }) => {
             onClick={() => inputRef.current?.click()}
             sx={{ border: "2px dashed #90caf9", borderRadius: 3, p: 2, textAlign: "center", bgcolor: "#f8fbff", color: "primary.main", fontWeight: 600, cursor: "pointer", mb: 1.5 }}
           >
-            Arrastra aquí las imágenes o da clic para elegirlas
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>Arrastra aquí las imágenes o da clic para elegirlas</Typography>
           </Box>
           {subida && (
             <Stack gap={1}>
@@ -971,6 +1019,7 @@ const FotosPublicaciones = ({ destino, destinoNombre, visible, avisar }) => {
         destinoNombre={destinoNombre}
         max={max}
         onVer={setVerUrl}
+        avisar={avisar}
         onCerrar={() => setEditar(null)}
         onGuardado={() => {
           avisar("success", "Fotos actualizadas en Mercado Libre.");
@@ -980,7 +1029,9 @@ const FotosPublicaciones = ({ destino, destinoNombre, visible, avisar }) => {
         }}
       />
 
-      <Dialog open={Boolean(verUrl)} onClose={() => setVerUrl(null)} maxWidth="md">
+      {dialogoConfirmar}
+
+      <Dialog open={Boolean(verUrl)} onClose={() => setVerUrl(null)} maxWidth="md" sx={{ zIndex: Z_VISOR }}>
         <DialogContent sx={{ p: 1, position: "relative" }}>
           <IconButton onClick={() => setVerUrl(null)} sx={{ position: "absolute", right: 8, top: 8, bgcolor: "rgba(255,255,255,.8)" }}>
             <CloseIcon />
