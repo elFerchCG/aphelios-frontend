@@ -17,6 +17,8 @@ import {
   GlobalStyles,
 } from "@mui/material";
 
+import BlockIcon from "@mui/icons-material/Block";
+import RestoreIcon from "@mui/icons-material/Restore";
 import CloseIcon from "@mui/icons-material/Close";
 import InsercionManual from "./components/InsercionManual";
 import BackordersPreviewModal from "./BackordersPreviewModal";
@@ -426,6 +428,7 @@ const DetalleFactura = () => {
   };
 
   const getEstadoEnlace = (row) => {
+    if (Number(row.excluido_enlace) === 1) return "excluido";
     const {
       factura_detalle_asignacion_id,
       tipo_asignacion,
@@ -453,11 +456,11 @@ const DetalleFactura = () => {
   };
 
   const conteos = React.useMemo(() => {
-    const c = { ok: 0, backorder: 0, excedente: 0, pendiente: 0, total: 0 };
+    const c = { ok: 0, backorder: 0, excedente: 0, pendiente: 0, excluido: 0, total: 0 };
 
     for (const r of data) {
-      c.total++;
       const estado = getEstadoEnlace(r);
+      if (estado !== "excluido") c.total++;
       if (c[estado] !== undefined) {
         c[estado]++;
       }
@@ -472,8 +475,9 @@ const DetalleFactura = () => {
   }, [data, filtroEstado]);
 
   const progresoEnlace = React.useMemo(() => {
-    const total = data.length;
-    const enlazadas = data.reduce((acc, r) => acc + (isEnlazada(r) ? 1 : 0), 0);
+    const requeridas = data.filter((r) => Number(r.excluido_enlace) !== 1);
+    const total = requeridas.length;
+    const enlazadas = requeridas.reduce((acc, r) => acc + (isEnlazada(r) ? 1 : 0), 0);
     return { enlazadas, total };
   }, [data]);
 
@@ -515,8 +519,13 @@ const DetalleFactura = () => {
 
       let icon = null;
 
-      // 1. Linkeado
-      if (estaLinkeado) {
+      if (Number(params.row.excluido_enlace) === 1) {
+        icon = (
+          <Tooltip title={`No enlazable: ${params.row.motivo_exclusion || "Sin motivo registrado"}`} arrow>
+            <BlockIcon sx={{ color: grey[700] }} />
+          </Tooltip>
+        );
+      } else if (estaLinkeado) {
         let color = green[600];
         let title = "Linkeado correctamente";
 
@@ -737,10 +746,73 @@ const DetalleFactura = () => {
   };
 
   const handleOpenModal = (params) => {
+    if (Number(params.row.excluido_enlace) === 1) return;
     setLineaId(params.row.id);
     setSelectedSku(params.row.sku);
     setCantidadFactura(params.row.cantidad);
     setOpenModal(true);
+  };
+
+  const handleExcluirLinea = async (row) => {
+    const resultado = await Swal.fire({
+      title: "Marcar como no enlazable",
+      text: `Indica el motivo por el cual el SKU ${row.sku} no requiere enlace.`,
+      icon: "warning",
+      input: "textarea",
+      inputLabel: "Motivo de exclusión",
+      inputPlaceholder: "Ejemplo: Flete, regalo, servicio del proveedor...",
+      inputAttributes: { maxlength: "255" },
+      showCancelButton: true,
+      confirmButtonText: "Excluir línea",
+      cancelButtonText: "Cancelar",
+      confirmButtonColor: "#d32f2f",
+      allowOutsideClick: false,
+      inputValidator: (value) => {
+        if (!value?.trim()) return "Debes ingresar un motivo de exclusión.";
+        if (value.trim().length > 255) return "El motivo no puede superar los 255 caracteres.";
+      },
+    });
+    if (!resultado.isConfirmed) return;
+    try {
+      const response = await axios.put(
+        `${apiUrl}/facturas/detalle/${row.id}/excluirEnlace`,
+        { motivo_exclusion: resultado.value.trim() },
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      await Swal.fire("Línea excluida", response.data?.message || "La línea fue marcada como no enlazable.", "success");
+      handleCloseModal();
+      setSelectedLineasFacturas([]);
+      await fetchDetalleFactura(facturaId);
+    } catch (error) {
+      console.error("Error al excluir línea:", error);
+      await Swal.fire("Error", error.response?.data?.message || "No se pudo excluir la línea de factura.", "error");
+    }
+  };
+
+  const handleRevertirExclusion = async (row) => {
+    const confirm = await Swal.fire({
+      title: "¿Revertir exclusión?",
+      text: `El SKU ${row.sku} volverá a estar pendiente de enlace.`,
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "Sí, habilitar enlace",
+      cancelButtonText: "Cancelar",
+      confirmButtonColor: "#1976d2",
+      allowOutsideClick: false,
+    });
+    if (!confirm.isConfirmed) return;
+    try {
+      const response = await axios.put(
+        `${apiUrl}/facturas/detalle/${row.id}/revertirExclusion`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      await Swal.fire("Exclusión revertida", response.data?.message || "La línea vuelve a estar disponible para enlace.", "success");
+      await fetchDetalleFactura(facturaId);
+    } catch (error) {
+      console.error("Error al revertir exclusión:", error);
+      await Swal.fire("Error", error.response?.data?.message || "No se pudo revertir la exclusión.", "error");
+    }
   };
 
   const manejarProductoDevolver = async (lineaId) => {
@@ -1083,6 +1155,21 @@ const DetalleFactura = () => {
           excedente,
         } = params.row;
 
+        if (Number(params.row.excluido_enlace) === 1) {
+          return [
+            <GridActionsCellItem
+              key={`revertir-exclusion-${params.row.id}`}
+              icon={<RestoreIcon fontSize="small" sx={{ ...actionIconSx, color: "#1976d2" }} />}
+              label="Revertir exclusión"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleRevertirExclusion(params.row);
+              }}
+              showInMenu={false}
+            />,
+          ];
+        }
+
         if (estatus === "nuevo" || estatus === "devolver") return [];
 
         const actions = [];
@@ -1177,6 +1264,21 @@ const DetalleFactura = () => {
                 }}
               />
             </Tooltip>,
+          );
+        }
+
+        if (!enlazada && estatus === "pendiente" && !factura_detalle_asignacion_id && params.row.envio_id == null) {
+          actions.push(
+            <GridActionsCellItem
+              key={`excluir-${params.row.id}`}
+              icon={<BlockIcon sx={{ color: grey[600] }} />}
+              label="Marcar como no enlazable"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleExcluirLinea(params.row);
+              }}
+              showInMenu
+            />,
           );
         }
 
@@ -3873,7 +3975,10 @@ const DetalleFactura = () => {
             <Box sx={{ width: `${conteos.total ? (conteos.excedente / conteos.total) * 100 : 0}%`, backgroundColor: "#0288d1" }} />
           </Box>
           <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            Pendientes: {progresoEnlace.total - progresoEnlace.enlazadas}
+            {progresoEnlace.total === 0 && conteos.excluido > 0
+              ? "No requiere enlaces"
+              : `Pendientes: ${progresoEnlace.total - progresoEnlace.enlazadas}`}
+            {conteos.excluido > 0 && ` · Excluidos: ${conteos.excluido}`}
           </Typography>
         </KpiCard>
 
@@ -3939,6 +4044,17 @@ const DetalleFactura = () => {
               onClick={() => setFiltroEstado("pendiente")}
               sx={{ fontWeight: 600 }}
             />
+            <Tooltip title="Líneas que no requieren enlace" arrow>
+              <Chip
+                icon={<BlockIcon />}
+                label={`Excluidos: ${conteos.excluido}`}
+                size="small"
+                clickable
+                variant={filtroEstado === "excluido" ? "filled" : "outlined"}
+                onClick={() => setFiltroEstado("excluido")}
+                sx={{ fontWeight: 600 }}
+              />
+            </Tooltip>
             {filtroEstado !== "all" && (
               <Button
                 size="small"
@@ -3980,6 +4096,10 @@ const DetalleFactura = () => {
           <DataGrid
             sx={{
               ...gridSx,
+              "& .row-excluded": {
+                backgroundColor: "#f0f0f0",
+                color: "#757575",
+              },
               "& .row-disabled": {
                 backgroundColor: "#f0f0f0",
                 color: "#9e9e9e",
@@ -4026,6 +4146,7 @@ const DetalleFactura = () => {
             density="compact" // Establece el tamaño de las filas en compacto por defecto
             slots={{ toolbar: CustomToolbar }}
             isRowSelectable={(params) =>
+              Number(params.row.excluido_enlace) !== 1 &&
               params.row.estatus !== "nuevo" &&
               params.row.estatus !== "devolver" &&
               params.row.envio_id === null &&
@@ -4033,6 +4154,7 @@ const DetalleFactura = () => {
                 params.row.pedido_linea_id !== null)
             }
             getRowClassName={(params) => {
+              if (Number(params.row.excluido_enlace) === 1) return "row-excluded";
               if (
                 params.row.estatus === "nuevo" ||
                 params.row.estatus === "devolver"

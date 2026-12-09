@@ -77,3 +77,27 @@ export const modalTitleSx = {
   backgroundColor: "#e3f2fd",
   borderBottom: "1px solid #bbdefb",
 };
+
+export const toolbarSecondaryButtonSx = {
+  height: 48,
+  px: 3,
+  whiteSpace: "nowrap",
+
+  color: "#1565c0",
+  borderColor: "#90caf9",
+
+  fontWeight: 500,
+  textTransform: "none",
+
+  borderRadius: 2,
+
+  "&:hover": {
+    borderColor: "#1e88e5",
+    backgroundColor: "#e3f2fd",
+  },
+
+  "&:disabled": {
+    color: "#90a4ae",
+    borderColor: "#e0e0e0",
+  },
+};

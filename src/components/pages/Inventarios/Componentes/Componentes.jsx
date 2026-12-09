@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import "../../../../estilos/billetes.css";
-import axios from "axios";
+import api from "../../../../services/api";
 import Swal from "sweetalert2";
 import { DataGrid, GridToolbar } from "@mui/x-data-grid";
 import {
@@ -18,8 +18,26 @@ import {
 import ComoFuncionaCargaComponentesDialog from "./ComoFuncionaCargaComponentesDialog";
 import CargaMasivaComponentesBar from "./CargaMasivaComponentesBar";
 import { getComponentesColumns } from "./componentesColumns";
+import PermisoGuard from "../../../../permisos/PermisoGuard";
+import usePermisosStore from "../../../../store/permisosStore";
+
+const PERMISOS = {
+  ver: "publicaciones.componentes.ver",
+  crear: "publicaciones.componentes.crear",
+  actualizar: "publicaciones.componentes.actualizar",
+  eliminar: "publicaciones.componentes.eliminar",
+  cargaMasiva: "publicaciones.componentes.carga_masiva",
+};
 
 const Componentes = () => {
+  const permisos = usePermisosStore((state) => state.permisos);
+  const permisosCargados = usePermisosStore((state) => state.cargado);
+  const puede = (clave) => permisosCargados && permisos.includes(clave);
+  const puedeCargaMasiva =
+    puede(PERMISOS.cargaMasiva) &&
+    puede(PERMISOS.crear) &&
+    puede(PERMISOS.actualizar);
+
   const [proveedores, setProveedores] = useState([]);
   const [productoIdComponent, setProductoIdComponent] = useState("");
   const [descripcion, setDescripcion] = useState("");
@@ -53,11 +71,6 @@ const Componentes = () => {
 
   const fileInputRef = useRef(null);
 
-  const apiUrl =
-    process.env.NODE_ENV === "production"
-      ? process.env.REACT_APP_API_URL
-      : process.env.REACT_APP_API_URL_LOCAL;
-
   const styleAddComponent = {
     position: "absolute",
     top: "50%",
@@ -88,6 +101,7 @@ const Componentes = () => {
   const handleCloseHowItWorks = () => setOpenHowItWorks(false);
 
   const handleOpenAddComponent = () => {
+    if (!puede(PERMISOS.crear)) return;
     setOpenAddComponent(true);
   };
 
@@ -103,6 +117,7 @@ const Componentes = () => {
   };
 
   const handleOpenDetailsComponente = (componente_id) => {
+    if (!puede(PERMISOS.actualizar)) return;
     setOpenDetailsComponente(true);
     setProductoIdComponent(componente_id);
     fetchComponente(componente_id);
@@ -160,6 +175,7 @@ const Componentes = () => {
   };
 
   const handleUploadSimularClick = () => {
+    if (!puedeCargaMasiva) return;
     if (fileInputRef.current) {
       fileInputRef.current.value = null;
       fileInputRef.current.click();
@@ -167,6 +183,10 @@ const Componentes = () => {
   };
 
   const handleFileChangeSimular = async (e) => {
+    if (!puedeCargaMasiva) {
+      e.target.value = "";
+      return;
+    }
     const file = e.target.files[0];
     if (!file) return;
 
@@ -236,12 +256,9 @@ const Componentes = () => {
     };
 
     try {
-      const { data } = await axios.post(
-        `${apiUrl}/componentes/cargaMasiva?simular=${simularFlag}`,
+      const { data } = await api.post(
+        `/componentes/cargaMasiva?simular=${simularFlag}`,
         formData,
-        {
-          headers: { "Content-Type": "multipart/form-data" },
-        },
       );
 
       const { resumen, simular, errorExcelBase64, errorExcelFilename } = data;
@@ -306,8 +323,9 @@ const Componentes = () => {
   };
 
   const handleDownloadPlantillaComponentes = async () => {
+    if (!puede(PERMISOS.ver)) return;
     try {
-      const response = await axios.get(`${apiUrl}/componentes/plantillaCarga`, {
+      const response = await api.get("/componentes/plantillaCarga", {
         responseType: "blob",
       });
 
@@ -331,7 +349,7 @@ const Componentes = () => {
   const fetchComponentesTodos = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await axios.get(`${apiUrl}/componentes/todos`);
+      const response = await api.get("/componentes/todos");
 
       if (
         response.data.data &&
@@ -360,7 +378,7 @@ const Componentes = () => {
     } finally {
       setLoading(false);
     }
-  }, [apiUrl]);
+  }, []);
 
   useEffect(() => {
     fetchComponentesTodos();
@@ -405,7 +423,7 @@ const Componentes = () => {
   useEffect(() => {
     const fetchProveedores = async () => {
       try {
-        const response = await axios.get(`${apiUrl}/proveedores`);
+        const response = await api.get("/proveedores");
 
         if (response.data && Array.isArray(response.data)) {
           setProveedores(response.data);
@@ -434,9 +452,10 @@ const Componentes = () => {
     if (openAddComponent || openDetailsComponente) {
       fetchProveedores();
     }
-  }, [apiUrl, openAddComponent, openDetailsComponente]);
+  }, [openAddComponent, openDetailsComponente]);
 
   const addComponent = async () => {
+    if (!puede(PERMISOS.crear)) return;
     try {
       const data = {
         sku: productoSkuComponente,
@@ -447,8 +466,8 @@ const Componentes = () => {
         factor_conversion: factorConversion,
       };
 
-      const response = await axios.post(
-        `${apiUrl}/componentes/agregarComponente`,
+      const response = await api.post(
+        `/componentes/agregarComponente`,
         data,
       );
 
@@ -483,8 +502,8 @@ const Componentes = () => {
 
   const fetchComponente = async (componente_id) => {
     try {
-      const response = await axios.get(
-        `${apiUrl}/componentes/getComponente/${componente_id}`,
+      const response = await api.get(
+        `/componentes/getComponente/${componente_id}`,
       );
 
       if (response.data.ok && response.data.data) {
@@ -522,6 +541,7 @@ const Componentes = () => {
   };
 
   const updateDetailComponente = async (componente_id) => {
+    if (!puede(PERMISOS.actualizar)) return;
     try {
       const result = await Swal.fire({
         title: "¿Estás seguro?",
@@ -545,8 +565,8 @@ const Componentes = () => {
         factor_conversion: componenteConversion,
       };
 
-      await axios.put(
-        `${apiUrl}/componentes/updateComponente/${componente_id}`,
+      await api.put(
+        `/componentes/updateComponente/${componente_id}`,
         data,
       );
 
@@ -576,6 +596,7 @@ const Componentes = () => {
   };
 
   const deleteComponent = async (componente_id) => {
+    if (!puede(PERMISOS.eliminar)) return;
     try {
       const result = await Swal.fire({
         title: "¿Estás seguro?",
@@ -589,7 +610,7 @@ const Componentes = () => {
 
       if (!result.isConfirmed) return;
 
-      await axios.delete(`${apiUrl}/componentes/${componente_id}`);
+      await api.delete(`/componentes/${componente_id}`);
       await fetchComponentesTodos();
 
       Swal.fire({
@@ -615,6 +636,8 @@ const Componentes = () => {
   const columnsProductsComponentes = getComponentesColumns({
     onDelete: deleteComponent,
     onEdit: handleOpenDetailsComponente,
+    puedeEliminar: puede(PERMISOS.eliminar),
+    puedeActualizar: puede(PERMISOS.actualizar),
   });
 
   return (
@@ -656,6 +679,8 @@ const Componentes = () => {
           />
 
           <CargaMasivaComponentesBar
+            puedeCargaMasiva={puedeCargaMasiva}
+            puedeDescargarPlantilla={puede(PERMISOS.ver)}
             onHowItWorks={handleOpenHowItWorks}
             onDownloadTemplate={handleDownloadPlantillaComponentes}
             onUploadSimular={handleUploadSimularClick}
@@ -665,13 +690,19 @@ const Componentes = () => {
             onChangeSimular={setSimularPrimero}
           />
 
-          <Button
-            variant="contained"
-            style={{ marginBottom: "10px" }}
-            onClick={handleOpenAddComponent}
+          <PermisoGuard
+            permiso={PERMISOS.crear}
+            modo="deshabilitar"
+            mensaje="No tienes permisos para agregar componentes."
           >
-            Agregar componente
-          </Button>
+            <Button
+              variant="contained"
+              style={{ marginBottom: "10px" }}
+              onClick={handleOpenAddComponent}
+            >
+              Agregar componente
+            </Button>
+          </PermisoGuard>
         </div>
 
         <DataGrid
@@ -826,9 +857,11 @@ const Componentes = () => {
               Cerrar
             </Button>
 
-            <Button onClick={addComponent} variant="contained" color="success">
-              Guardar
-            </Button>
+            <PermisoGuard permiso={PERMISOS.crear} modo="deshabilitar">
+              <Button onClick={addComponent} variant="contained" color="success">
+                Guardar
+              </Button>
+            </PermisoGuard>
           </Box>
         </Box>
       </Modal>
@@ -964,13 +997,15 @@ const Componentes = () => {
               Cerrar
             </Button>
 
-            <Button
-              onClick={() => updateDetailComponente(productoIdComponent)}
-              variant="contained"
-              color="success"
-            >
-              Guardar
-            </Button>
+            <PermisoGuard permiso={PERMISOS.actualizar} modo="deshabilitar">
+              <Button
+                onClick={() => updateDetailComponente(productoIdComponent)}
+                variant="contained"
+                color="success"
+              >
+                Guardar
+              </Button>
+            </PermisoGuard>
           </Box>
         </Box>
       </Modal>
