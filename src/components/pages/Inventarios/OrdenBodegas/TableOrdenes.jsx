@@ -9,6 +9,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import {
     Autocomplete,
+    Avatar,
     Box,
     Button,
     Chip,
@@ -23,6 +24,7 @@ import {
     IconButton,
     InputAdornment,
     InputLabel,
+    Link,
     MenuItem,
     Paper,
     Select,
@@ -49,6 +51,8 @@ import CloseIcon from '@mui/icons-material/Close';
 import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import PushPinIcon from '@mui/icons-material/PushPin';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
+import RefreshIcon from '@mui/icons-material/Refresh';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { read, utils, write } from 'xlsx';
 import FetchOrders from './FetchOrders';
 // Se conservan ambos CSS: aquí vive la clase ".error" que usan los refs de
@@ -87,6 +91,133 @@ const ESTATUS_CONFIG = {
 
 const getEstatusInfo = (status) =>
     ESTATUS_CONFIG[status] || { label: 'Sin orden', color: '#616161', bg: '#f5f5f5' };
+
+// ---------- Modal "Buscar producto" (estilo aphelios-ui-style) ----------
+// Alto del grid: cabe completo en la modal aun en pantallas bajas.
+const GRID_HEIGHT_BUSCADOR = { xs: 420, md: 'min(560px, calc(100vh - 330px))' };
+const ROW_HEIGHT_BUSCADOR = 58;
+const PAGINACION_BUSCADOR = { pagination: { paginationModel: { pageSize: 100, page: 0 } } };
+const LOCALE_TEXT_BUSCADOR = {
+    toolbarColumns: 'Columnas', toolbarDensity: 'Densidad', toolbarExport: 'Exportar', toolbarFilters: 'Filtros',
+    filterPanelOperator: 'Operador', toolbarFiltersTooltipHide: 'Ocultar filtros', toolbarFiltersTooltipShow: 'Mostrar filtros',
+    footerTotalVisibleRows: (visibleCount, totalCount) => `${visibleCount} de ${totalCount}`,
+    footerPaginationRowsPerPage: 'Filas por página',
+    noRowsLabel: 'No se encontraron productos con esa búsqueda o filtros.',
+};
+const gridBuscadorSx = {
+    fontFamily: 'Montserrat', borderRadius: 2, bgcolor: '#fff',
+    '& .MuiDataGrid-columnHeaders': { backgroundColor: '#f5f7fa', fontWeight: 'bold', fontSize: 12 },
+    '& .MuiDataGrid-columnHeader': { backgroundColor: '#f5f7fa' },
+    '& .MuiDataGrid-columnHeaderTitle': { fontWeight: 700 },
+    '& .MuiDataGrid-cell': { borderBottom: '1px solid #eee', fontSize: 12 },
+    '& .MuiDataGrid-row:hover': { backgroundColor: '#f9fafb' },
+};
+const chipCeldaSx = { height: 20, fontSize: 11, fontWeight: 600, '& .MuiChip-label': { px: 0.75 } };
+const chipDatoSx = { height: 18, fontSize: 10.5, fontWeight: 600, '& .MuiChip-label': { px: 0.6 } };
+
+const LOGISTICA_BUSCADOR = {
+    FULL: { label: 'FULL', color: '#2e7d32', bg: '#e8f5e9' },
+    ME: { label: 'ME', color: '#0288d1', bg: '#e1f5fe' },
+};
+const logisticaDe = (logisticType) => (logisticType === 'fulfillment' ? 'FULL' : logisticType ? 'ME' : '');
+
+const ESTATUS_PUBLICACION = {
+    active: { label: 'Activa', color: 'success' },
+    paused: { label: 'Pausada', color: 'warning' },
+    inactive: { label: 'Inactiva', color: 'default' },
+    under_review: { label: 'En revisión', color: 'secondary' },
+};
+
+const AYUDA_BUSCADOR = (
+    <Box sx={{ fontSize: 12, lineHeight: 1.5 }}>
+        <b>Buscar</b>: varias palabras buscan en el título (todas deben aparecer). SKU, ML, MLM y catálogo
+        aceptan parte del código; el MLM puede ser de cualquier opción de venta del producto.
+        <br />
+        <b>Filtros</b>: logística, estatus y "varias opciones" se combinan con la búsqueda.
+        <br />
+        <b>Columnas</b>: en "Columnas" puedes mostrar ID, SKU, ML, MLM, catálogo, logística, estatus, stock y
+        opciones por separado para ordenar por cualquiera de ellas.
+    </Box>
+);
+
+// Chip "Etiqueta: valor" (no se pinta si no hay valor).
+const DatoChip = ({ label, value }) =>
+    value ? <Chip size="small" variant="outlined" label={`${label}: ${value}`} sx={chipDatoSx} /> : null;
+
+// [MLMU-BASE] Todos los datos del producto base en una sola celda.
+const ProductoBuscadorCell = ({ row }) => {
+    const logistica = LOGISTICA_BUSCADOR[logisticaDe(row.logistic_type)];
+    const estatus = ESTATUS_PUBLICACION[row.status];
+    const opciones = Number(row.opciones) || 1;
+    return (
+        <Stack direction="row" gap={1} alignItems="center" sx={{ minWidth: 0, width: '100%' }}>
+            <Avatar
+                variant="rounded"
+                src={row.thumbnail || undefined}
+                alt={row.title || ''}
+                sx={{ width: 42, height: 42, bgcolor: '#f5f7fa', border: '1px solid #eee', flexShrink: 0 }}
+                imgProps={{ loading: 'lazy', style: { objectFit: 'contain' } }}
+            >
+                <Inventory2OutlinedIcon fontSize="small" color="disabled" />
+            </Avatar>
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+                <Stack direction="row" alignItems="center" gap={0.5} sx={{ minWidth: 0 }}>
+                    <Typography
+                        variant="body2"
+                        noWrap
+                        title={row.title || ''}
+                        sx={{ fontWeight: 700, fontSize: 12, minWidth: 0, lineHeight: 1.4 }}
+                    >
+                        {row.title || 'Sin título'}
+                    </Typography>
+                    {row.permalink && (
+                        <Tooltip arrow title="Ver publicación en Mercado Libre">
+                            <Link
+                                href={row.permalink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                sx={{ display: 'inline-flex', flexShrink: 0 }}
+                            >
+                                <OpenInNewIcon sx={{ fontSize: 14 }} />
+                            </Link>
+                        </Tooltip>
+                    )}
+                </Stack>
+                <Stack direction="row" gap={0.5} sx={{ mt: 0.4, overflow: 'hidden' }}>
+                    <Chip
+                        size="small"
+                        label={`ID ${row.producto_id}`}
+                        sx={{ ...chipDatoSx, bgcolor: '#e3f2fd', color: 'primary.main', border: '1px solid #90caf9' }}
+                    />
+                    <DatoChip label="SKU" value={row.sku} />
+                    <DatoChip label="ML" value={row.inventory_id} />
+                    <DatoChip label="MLM" value={row.id} />
+                    {logistica && (
+                        <Chip
+                            size="small"
+                            label={logistica.label}
+                            sx={{ ...chipDatoSx, bgcolor: logistica.bg, color: logistica.color, border: `1px solid ${logistica.color}` }}
+                        />
+                    )}
+                    {estatus && row.status !== 'active' && (
+                        <Chip size="small" variant="outlined" color={estatus.color} label={estatus.label} sx={chipDatoSx} />
+                    )}
+                    <DatoChip label="Stock ML" value={row.available_quantity ?? null} />
+                    {opciones > 1 && (
+                        <Tooltip arrow title={`Opciones de venta: ${row.mlms_opciones || ''}`}>
+                            <Chip
+                                size="small"
+                                label={`${opciones} opciones`}
+                                sx={{ ...chipDatoSx, bgcolor: '#f3e5f5', color: '#6a1b9a', border: '1px solid #6a1b9a' }}
+                            />
+                        </Tooltip>
+                    )}
+                </Stack>
+            </Box>
+        </Stack>
+    );
+};
 
 const TableOrdenes = () => {
     const { execute } = useProcess();
@@ -169,6 +300,18 @@ const TableOrdenes = () => {
     const [open, setOpen] = useState(false);
     const [filteredProducts, setFilteredProducts] = useState([]);
     const [searchTerm, setSearchTerm] = useState('');
+    // Filtros extra del buscador de productos.
+    const [filtroLogistica, setFiltroLogistica] = useState('todas');
+    const [filtroEstatus, setFiltroEstatus] = useState('todas');
+    const [soloVariasOpciones, setSoloVariasOpciones] = useState(false);
+    const hayFiltrosBuscador =
+        Boolean(searchTerm) || filtroLogistica !== 'todas' || filtroEstatus !== 'todas' || soloVariasOpciones;
+    const limpiarFiltrosBuscador = () => {
+        setSearchTerm('');
+        setFiltroLogistica('todas');
+        setFiltroEstatus('todas');
+        setSoloVariasOpciones(false);
+    };
 
     const [columnVisibilityModel, setColumnVisibilityModel] = useState({
         id: false,
@@ -225,7 +368,7 @@ const TableOrdenes = () => {
         catalogoFetchInFlightRef.current = true;
         setLoadingCatalogo(true);
         try {
-            const response = await axios.get(`${apiUrl}/buscador/productos/todo`);
+            const response = await axios.get(`${apiUrl}/buscador/productos/todo?porMlmu=1`) // [MLMU-BASE] una fila por MLMU;
             if (response.data && Array.isArray(response.data)) {
                 setRowsProducts(response.data);
                 setFilteredProducts(response.data);
@@ -2087,6 +2230,8 @@ const TableOrdenes = () => {
                 const productVariationDesc = product.variation_desc
                     ? product.variation_desc.toLowerCase()
                     : '';
+                // [MLMU-BASE] Permite encontrar la base por el MLM de cualquiera de sus opciones.
+                const productOpciones = product.mlms_opciones ? product.mlms_opciones.toLowerCase() : '';
 
                 // Verifica si todas las palabras están en el título
                 const titleMatch = searchWords.every((word) => productTitle.includes(word));
@@ -2098,49 +2243,137 @@ const TableOrdenes = () => {
                     productSku.includes(searchTerm.toLowerCase()) ||
                     productVariation.includes(searchTerm.toLowerCase()) ||
                     productInventoryId.includes(searchTerm.toLowerCase()) ||
-                    productVariationDesc.includes(searchTerm.toLowerCase());
+                    productVariationDesc.includes(searchTerm.toLowerCase()) ||
+                    productOpciones.includes(searchTerm.toLowerCase());
 
                 // El producto debe coincidir en el título o en alguna de las otras columnas
                 return titleMatch || otherColumnsMatch;
             });
         }
 
+        if (filtroLogistica !== 'todas') {
+            filtered = filtered.filter((product) => logisticaDe(product.logistic_type) === filtroLogistica);
+        }
+        if (filtroEstatus !== 'todas') {
+            filtered = filtered.filter((product) => product.status === filtroEstatus);
+        }
+        if (soloVariasOpciones) {
+            filtered = filtered.filter((product) => Number(product.opciones) > 1);
+        }
+
         setFilteredProducts(filtered);
-    }, [searchTerm, rowsProducts]);
+    }, [searchTerm, rowsProducts, filtroLogistica, filtroEstatus, soloVariasOpciones]);
 
     const columnsProducts = [
         {
             field: 'select',
-            headerName: 'Seleccionar',
-            width: 150,
+            headerName: '',
+            width: 104,
+            sortable: false,
+            filterable: false,
+            disableColumnMenu: true,
+            hideable: false,
+            display: 'flex',
+            align: 'center',
             renderCell: (params) => (
                 <Button
                     variant="contained"
-                    color="primary"
                     size="small"
+                    disableElevation
                     disabled={!params.row?.producto_id}
                     onClick={() => handleRowSelection(params)}
+                    sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600, fontSize: 12, py: 0.25, px: 1.25, minWidth: 0 }}
                 >
                     Seleccionar
                 </Button>
             ),
-            sortable: false,
-            filterable: false,
         },
-        { field: 'producto_id', headerName: 'ID producto', type: 'number' },
         {
-            field: 'tipo_publicacion',
-            headerName: 'Tipo\npublicación',
-            type: 'number',
+            field: 'title',
+            headerName: 'Producto',
             flex: 1,
-            headerClassName: 'header-wrap',
+            minWidth: 420,
+            display: 'flex',
+            hideable: false,
+            renderCell: (params) => <ProductoBuscadorCell row={params.row} />,
+        },
+        { field: 'producto_id', headerName: 'ID', type: 'number', width: 78, align: 'center', headerAlign: 'center' },
+        { field: 'sku', headerName: 'SKU', width: 150 },
+        { field: 'inventory_id', headerName: 'ML', width: 105 },
+        { field: 'id', headerName: 'MLM', width: 135 },
+        { field: 'catalog_id', headerName: 'Catálogo', width: 125 },
+        {
+            field: 'logistica',
+            headerName: 'Logística',
+            width: 88,
+            align: 'center',
+            headerAlign: 'center',
+            display: 'flex',
+            valueGetter: (value, row) => logisticaDe(row.logistic_type),
+            renderCell: (params) => {
+                const cfg = LOGISTICA_BUSCADOR[params.value];
+                return cfg ? (
+                    <Chip
+                        size="small"
+                        label={cfg.label}
+                        sx={{ ...chipCeldaSx, bgcolor: cfg.bg, color: cfg.color, border: `1px solid ${cfg.color}` }}
+                    />
+                ) : (
+                    '—'
+                );
+            },
+        },
+        {
+            field: 'status',
+            headerName: 'Estatus',
+            width: 100,
+            align: 'center',
+            headerAlign: 'center',
+            display: 'flex',
+            valueFormatter: (value) => ESTATUS_PUBLICACION[value]?.label || value || '',
+            renderCell: (params) => {
+                const cfg = ESTATUS_PUBLICACION[params.value];
+                return (
+                    <Chip
+                        size="small"
+                        variant="outlined"
+                        color={cfg?.color || 'default'}
+                        label={cfg?.label || params.value || '—'}
+                        sx={chipCeldaSx}
+                    />
+                );
+            },
+        },
+        {
+            field: 'available_quantity',
+            headerName: 'Stock ML',
+            type: 'number',
+            width: 85,
+            align: 'center',
             headerAlign: 'center',
         },
-        { field: 'id', headerName: '#Publicación', type: 'text', flex: 1 },
-        { field: 'catalog_id', headerName: '#Catalogo', type: 'text', flex: 1 },
-        { field: 'sku', headerName: 'SKU', type: 'text', flex: 1, headerAlign: 'center' },
-        { field: 'inventory_id', headerName: 'ML', type: 'text', flex: 1, headerAlign: 'center' },
-        { field: 'title', headerName: 'Titulo', type: 'text', flex: 1 },
+        {
+            field: 'opciones',
+            headerName: 'Opciones',
+            type: 'number',
+            width: 88,
+            align: 'center',
+            headerAlign: 'center',
+            display: 'flex',
+            valueGetter: (value) => Number(value) || 1,
+            renderCell: (params) =>
+                params.value > 1 ? (
+                    <Tooltip arrow title={`Opciones de venta: ${params.row.mlms_opciones || ''}`}>
+                        <Chip
+                            size="small"
+                            label={params.value}
+                            sx={{ ...chipCeldaSx, bgcolor: '#f3e5f5', color: '#6a1b9a', border: '1px solid #6a1b9a' }}
+                        />
+                    </Tooltip>
+                ) : (
+                    1
+                ),
+        },
     ];
 
     const puedeEditar = estatus === 'abierto' && (isAdmin || user.rol_id === rolMovimiento);
@@ -2590,67 +2823,187 @@ const TableOrdenes = () => {
             <Dialog
                 open={open}
                 onClose={handleCloseSearchProducts}
-                maxWidth="lg"
+                maxWidth="xl"
                 fullWidth
-                // El panel de Columnas/Filtros/Densidad del DataGrid se renderiza
-                // en un portal fuera del Dialog. Con el focus-trap normal de MUI,
-                // ese panel queda "atrapado" y no se puede interactuar con él
-                // (no se pueden tildar columnas, ni escribir un filtro, etc.).
-                // disableEnforceFocus permite que el foco salga del Dialog hacia
-                // ese panel sin afectar el resto del comportamiento del modal.
+                // El panel de Columnas/Filtros del DataGrid vive en un portal fuera del Dialog;
+                // sin esto el focus-trap no deja interactuar con él.
                 disableEnforceFocus
+                PaperProps={{ sx: { borderRadius: 3 } }}
             >
-                <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    Buscar producto
-                    <IconButton onClick={handleCloseSearchProducts} size="small">
-                        <CloseIcon fontSize="small" />
-                    </IconButton>
+                <DialogTitle
+                    sx={{ px: 2, py: 1.25, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap' }}
+                >
+                    <Box sx={{ minWidth: 0 }}>
+                        <Typography
+                            variant="subtitle1"
+                            component="span"
+                            sx={{ display: 'flex', alignItems: 'center', gap: 1, fontWeight: 700 }}
+                        >
+                            <Inventory2OutlinedIcon color="primary" /> Buscar producto
+                            <Chip
+                                size="small"
+                                label={filteredProducts.length}
+                                sx={{ fontWeight: 700, bgcolor: '#e3f2fd', color: 'primary.main', height: 22 }}
+                            />
+                        </Typography>
+                        <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', ml: 4 }}>
+                            Una fila por producto (MLMU). El movimiento siempre se registra en el producto base.
+                        </Typography>
+                    </Box>
+                    <Stack direction="row" gap={1} alignItems="center">
+                        <Tooltip arrow title="Recargar el catálogo de productos">
+                            <span>
+                                <Button
+                                    variant="outlined"
+                                    size="small"
+                                    startIcon={<RefreshIcon />}
+                                    onClick={fetchProducts}
+                                    disabled={loadingCatalogo}
+                                    sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
+                                >
+                                    Actualizar
+                                </Button>
+                            </span>
+                        </Tooltip>
+                        <IconButton onClick={handleCloseSearchProducts} size="small">
+                            <CloseIcon fontSize="small" />
+                        </IconButton>
+                    </Stack>
                 </DialogTitle>
-                <DialogContent dividers>
-                    <TextField
-                        label="Buscador..."
-                        color="primary"
-                        focused
-                        size="small"
-                        fullWidth
-                        sx={{ mb: 2, maxWidth: 400 }}
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                    />
-                    <Box sx={{ width: '100%', height: { xs: 400, md: 550 } }}>
+                <DialogContent
+                    dividers
+                    sx={{ px: 2, py: 1.5, display: 'flex', flexDirection: 'column', gap: 1.25, bgcolor: '#fafbfc' }}
+                >
+                    <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center">
+                        <TextField
+                            autoFocus
+                            size="small"
+                            placeholder="Título, SKU, ML, MLM o catálogo…"
+                            value={searchTerm}
+                            onChange={(e) => setSearchTerm(e.target.value)}
+                            sx={{ flex: '1 1 320px', maxWidth: 460, bgcolor: '#fff' }}
+                            InputProps={{
+                                startAdornment: (
+                                    <InputAdornment position="start">
+                                        <SearchIcon fontSize="small" />
+                                    </InputAdornment>
+                                ),
+                                endAdornment: searchTerm ? (
+                                    <InputAdornment position="end">
+                                        <IconButton size="small" onClick={() => setSearchTerm('')}>
+                                            <CloseIcon fontSize="small" />
+                                        </IconButton>
+                                    </InputAdornment>
+                                ) : null,
+                            }}
+                        />
+                        <FormControl size="small" sx={{ minWidth: 130, bgcolor: '#fff' }}>
+                            <InputLabel id="buscador-logistica">Logística</InputLabel>
+                            <Select
+                                labelId="buscador-logistica"
+                                label="Logística"
+                                value={filtroLogistica}
+                                onChange={(e) => setFiltroLogistica(e.target.value)}
+                            >
+                                <MenuItem value="todas">Todas</MenuItem>
+                                <MenuItem value="FULL">FULL</MenuItem>
+                                <MenuItem value="ME">ME</MenuItem>
+                            </Select>
+                        </FormControl>
+                        <FormControl size="small" sx={{ minWidth: 140, bgcolor: '#fff' }}>
+                            <InputLabel id="buscador-estatus">Estatus</InputLabel>
+                            <Select
+                                labelId="buscador-estatus"
+                                label="Estatus"
+                                value={filtroEstatus}
+                                onChange={(e) => setFiltroEstatus(e.target.value)}
+                            >
+                                <MenuItem value="todas">Todos</MenuItem>
+                                {Object.entries(ESTATUS_PUBLICACION).map(([valor, cfg]) => (
+                                    <MenuItem key={valor} value={valor}>
+                                        {cfg.label}
+                                    </MenuItem>
+                                ))}
+                            </Select>
+                        </FormControl>
+                        <Tooltip arrow title="Solo productos (MLMU) con más de una opción de venta">
+                            <Chip
+                                label="Varias opciones"
+                                clickable
+                                onClick={() => setSoloVariasOpciones((v) => !v)}
+                                variant={soloVariasOpciones ? 'filled' : 'outlined'}
+                                sx={{
+                                    fontWeight: 600,
+                                    ...(soloVariasOpciones
+                                        ? { bgcolor: '#6a1b9a', color: '#fff', '&:hover': { bgcolor: '#58157f' } }
+                                        : { color: '#6a1b9a', borderColor: '#6a1b9a', bgcolor: '#fff' }),
+                                }}
+                            />
+                        </Tooltip>
+                        <Tooltip arrow title="Quitar búsqueda y filtros">
+                            <span>
+                                <Button
+                                    size="small"
+                                    variant="outlined"
+                                    startIcon={<RestartAltIcon />}
+                                    onClick={limpiarFiltrosBuscador}
+                                    disabled={!hayFiltrosBuscador}
+                                    sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600, bgcolor: '#fff' }}
+                                >
+                                    Limpiar
+                                </Button>
+                            </span>
+                        </Tooltip>
+                        <Tooltip arrow title={AYUDA_BUSCADOR}>
+                            <IconButton size="small" color="primary">
+                                <HelpOutlineIcon fontSize="small" />
+                            </IconButton>
+                        </Tooltip>
+                    </Stack>
+                    <Box sx={{ height: GRID_HEIGHT_BUSCADOR, width: '100%' }}>
                         <DataGrid
-                            sx={{ fontFamily: 'Montserrat', fontWeight: 'bold' }}
+                            sx={gridBuscadorSx}
                             rows={filteredProducts}
                             columns={columnsProducts}
-                            // Loader dedicado al catálogo (no el del campo de escaneo): sin
-                            // esto, en producción el catálogo tarda en llegar y el DataGrid
-                            // muestra "No rows" dando a entender que no existen productos,
-                            // cuando en realidad la búsqueda todavía no termina.
+                            // Loader del catálogo: evita "sin productos" mientras la carga sigue en curso.
                             loading={loadingCatalogo}
-                            pageSize={5}
+                            slotProps={{ loadingOverlay: { variant: 'skeleton', noRowsVariant: 'skeleton' } }}
+                            getRowId={(row) => row.producto_id}
+                            rowHeight={ROW_HEIGHT_BUSCADOR}
+                            columnHeaderHeight={40}
                             showCellVerticalBorder
                             showColumnVerticalBorder
-                            // producto_id es la PK auto_increment de `publicaciones` (confirmado
-                            // por el usuario) y es el campo que la lógica de negocio necesita
-                            // usar para identificar cada fila de forma inequívoca.
-                            getRowId={(row) => row.producto_id}
-                            experimentalFeatures={{ newEditingApi: true }}
+                            disableRowSelectionOnClick
+                            hideFooterSelectedRowCount
+                            pageSizeOptions={[100]}
+                            initialState={{
+                                ...PAGINACION_BUSCADOR,
+                                // Los datos van en la columna Producto; aquí se pueden mostrar por separado para ordenar.
+                                columns: {
+                                    columnVisibilityModel: {
+                                        producto_id: false,
+                                        sku: false,
+                                        inventory_id: false,
+                                        id: false,
+                                        catalog_id: false,
+                                        logistica: false,
+                                        status: false,
+                                        available_quantity: false,
+                                        opciones: false,
+                                    },
+                                },
+                            }}
                             slots={{ toolbar: GridToolbar }}
-                            density="compact"
-                            columnVisibilityModel={{
-                                producto_id: false,
-                                tipo_publicacion: false,
-                                id: false,
-                                catalog_id: false,
-                            }}
-                            localeText={{
-                                noRowsLabel: 'No se encontraron productos que coincidan con tu búsqueda.',
-                            }}
+                            localeText={LOCALE_TEXT_BUSCADOR}
                         />
                     </Box>
                 </DialogContent>
-                <DialogActions>
-                    <Button onClick={handleCloseSearchProducts} variant="contained">
+                <DialogActions sx={{ px: 2, py: 1 }}>
+                    <Button
+                        onClick={handleCloseSearchProducts}
+                        variant="outlined"
+                        sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
+                    >
                         Cerrar
                     </Button>
                 </DialogActions>

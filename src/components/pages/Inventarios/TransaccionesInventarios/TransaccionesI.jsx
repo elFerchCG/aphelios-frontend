@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import axios from 'axios';
+import Swal from 'sweetalert2';
 import {
   Autocomplete,
   Box,
@@ -9,6 +10,7 @@ import {
   FormControl,
   GlobalStyles,
   InputLabel,
+  LinearProgress,
   ListItemText,
   MenuItem,
   OutlinedInput,
@@ -23,6 +25,7 @@ import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
+import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheck';
 import DataGridTInventario from './DataGridTInventario';
 import apiUrl from '../../../../config';
 
@@ -43,10 +46,46 @@ const FILTROS_INICIALES = {
   orden_id: '',
 };
 
-// Tamaño de página usado contra /inventario/transacciones/buscar. Con esto
-// y el botón "Cargar más" se evita traer de golpe los 52k+ registros que
-// puede llegar a tener la tabla.
-const PAGE_SIZE_BUSQUEDA = 100;
+// Contra /inventario/transacciones/buscar. Sin filtros se muestran los 100
+// movimientos más recientes; con filtros se traen todos los resultados en
+// bloques del máximo que acepta el backend, varios en paralelo.
+const PAGE_SIZE = 100;
+const PAGE_SIZE_BLOQUE = 500;
+const PETICIONES_PARALELAS = 3;
+
+const fmtNum = (n) => Number(n || 0).toLocaleString('es-MX');
+
+const hayFiltros = (f) =>
+  Boolean(
+    f.producto.trim() ||
+      f.localidad ||
+      f.fecha_inicio ||
+      f.fecha_fin ||
+      f.usuario.trim() ||
+      f.tipos.length ||
+      f.orden_id
+  );
+
+// Una página de /inventario/transacciones/buscar con los filtros dados.
+const consultarPagina = (filtrosConsulta, pagina, pageSize) => {
+  const params = { page: pagina, pageSize };
+  if (filtrosConsulta.producto.trim()) params.producto = filtrosConsulta.producto.trim();
+  if (filtrosConsulta.localidad) params.localidad_id = filtrosConsulta.localidad.id;
+  if (filtrosConsulta.fecha_inicio) params.fecha_inicio = filtrosConsulta.fecha_inicio;
+  if (filtrosConsulta.fecha_fin) params.fecha_fin = filtrosConsulta.fecha_fin;
+  if (filtrosConsulta.usuario.trim()) params.usuario = filtrosConsulta.usuario.trim();
+  if (filtrosConsulta.tipos.length) params.tipo = filtrosConsulta.tipos.join(',');
+  if (filtrosConsulta.orden_id) params.orden_id = filtrosConsulta.orden_id;
+  return axios
+    .get(`${apiUrl}/inventario/transacciones/buscar`, {
+      headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+      params,
+    })
+    .then((r) => ({
+      lista: Array.isArray(r.data?.data) ? r.data.data : [],
+      total: Number(r.data?.total) || 0,
+    }));
+};
 
 // Fecha de hoy en formato YYYY-MM-DD (zona horaria del navegador de quien
 // consulta). Esta pantalla es solo historial — no puede haber transacciones
@@ -65,10 +104,17 @@ const TransaccionesI = () => {
   const [loading, setLoading] = useState(true);
   const [localidades, setLocalidades] = useState([]);
   const [filtros, setFiltros] = useState(FILTROS_INICIALES);
+  // Filtros de la última consulta: "Actualizar" y "Cargar todas" reutilizan
+  // estos (no lo que esté escrito sin buscar aún).
+  const [filtrosAplicados, setFiltrosAplicados] = useState(FILTROS_INICIALES);
   const [modoFiltrado, setModoFiltrado] = useState(false);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [cargandoMas, setCargandoMas] = useState(false);
+  // true si la última consulta trajo (o está trayendo) todos los resultados.
+  const [cargaCompleta, setCargaCompleta] = useState(false);
+  // { cargadas, total } mientras se traen bloques; null si no hay carga en curso.
+  const [progresoCarga, setProgresoCarga] = useState(null);
+  // Descarta respuestas de una consulta vieja si el usuario busca de nuevo.
+  const consultaRef = useRef(0);
   const [columnVisibilityModel, setColumnVisibilityModel] = useState({
     transaccion_id: false,
     sku: false,
@@ -77,75 +123,82 @@ const TransaccionesI = () => {
     localidad_id: false,
   });
 
-  const getAuthHeaders = () => ({
-    headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-  });
-
-  // Listado principal: los últimos 100 movimientos (ver get_transacciones en
-  // el backend). Es la vista por defecto, rápida, sin filtros.
-  const fetchDefault = useCallback(async () => {
+  // Carga una búsqueda. Con filtros (o `todas`) trae todos los resultados en
+  // bloques y los va agregando a la tabla; sin filtros solo los 100 más recientes.
+  const cargarTransacciones = useCallback(async (filtrosConsulta, todas = false) => {
+    const idConsulta = ++consultaRef.current;
+    const esVigente = () => idConsulta === consultaRef.current;
+    const cargarTodo = todas || hayFiltros(filtrosConsulta);
     setLoading(true);
+    setProgresoCarga(null);
+
+    let cargadas = 0;
+    let totalReal = 0;
     try {
-      const response = await axios.get(
-        `${apiUrl}/inventario/transacciones`,
-        getAuthHeaders()
-      );
-      const data = Array.isArray(response.data) ? response.data : [];
-      setRows(data);
-      setTotal(data.length);
-      setModoFiltrado(false);
-      setPage(1);
+      const primera = await consultarPagina(filtrosConsulta, 1, cargarTodo ? PAGE_SIZE_BLOQUE : PAGE_SIZE);
+      if (!esVigente()) return;
+      const vistos = new Set(primera.lista.map((r) => r.transaccion_id));
+      cargadas = primera.lista.length;
+      totalReal = primera.total;
+      setRows(primera.lista);
+      setTotal(totalReal);
+      setFiltrosAplicados(filtrosConsulta);
+      setModoFiltrado(hayFiltros(filtrosConsulta));
+      setCargaCompleta(cargarTodo);
+      setLoading(false);
+      if (!cargarTodo || cargadas >= totalReal) return;
+
+      setProgresoCarga({ cargadas, total: totalReal });
+      const totalPaginas = Math.ceil(totalReal / PAGE_SIZE_BLOQUE);
+      for (let inicio = 2; inicio <= totalPaginas; inicio += PETICIONES_PARALELAS) {
+        const paginas = [];
+        for (let p = inicio; p < inicio + PETICIONES_PARALELAS && p <= totalPaginas; p += 1) paginas.push(p);
+        const resultados = await Promise.all(
+          paginas.map((p) => consultarPagina(filtrosConsulta, p, PAGE_SIZE_BLOQUE))
+        );
+        if (!esVigente()) return;
+        // Sin duplicados por si entran movimientos nuevos entre bloques.
+        const nuevas = [];
+        resultados.forEach(({ lista }) =>
+          lista.forEach((fila) => {
+            if (!vistos.has(fila.transaccion_id)) {
+              vistos.add(fila.transaccion_id);
+              nuevas.push(fila);
+            }
+          })
+        );
+        cargadas += nuevas.length;
+        setRows((prev) => [...prev, ...nuevas]);
+        setProgresoCarga({ cargadas, total: totalReal });
+      }
     } catch (error) {
       console.error(error);
-      setRows([]);
-      setTotal(0);
+      if (!esVigente()) return;
+      if (cargadas === 0) {
+        setRows([]);
+        setTotal(0);
+        Swal.fire({
+          title: 'Error',
+          text: 'No se pudieron consultar las transacciones.',
+          icon: 'error',
+          timer: 5000,
+          showCloseButton: true,
+        });
+      } else {
+        Swal.fire({
+          title: 'Carga incompleta',
+          text: `Se cargaron ${fmtNum(cargadas)} de ${fmtNum(totalReal)} movimientos. Usa "Actualizar" para intentar de nuevo.`,
+          icon: 'warning',
+          showCloseButton: true,
+        });
+      }
     } finally {
-      setLoading(false);
+      if (esVigente()) {
+        setLoading(false);
+        setProgresoCarga(null);
+      }
     }
   }, []);
-
-  // Búsqueda con filtros contra /inventario/transacciones/buscar, paginada
-  // en el servidor. `acumular` controla si la página nueva reemplaza las
-  // filas actuales (nueva búsqueda) o se agrega al final ("Cargar más").
-  const fetchFiltrado = useCallback(
-    async (paginaSolicitada, acumular) => {
-      if (!acumular) setLoading(true);
-      else setCargandoMas(true);
-
-      try {
-        const params = { page: paginaSolicitada, pageSize: PAGE_SIZE_BUSQUEDA };
-        if (filtros.producto) params.producto = filtros.producto;
-        if (filtros.localidad) params.localidad_id = filtros.localidad.id;
-        if (filtros.fecha_inicio) params.fecha_inicio = filtros.fecha_inicio;
-        if (filtros.fecha_fin) params.fecha_fin = filtros.fecha_fin;
-        if (filtros.usuario) params.usuario = filtros.usuario;
-        if (filtros.tipos.length) params.tipo = filtros.tipos.join(',');
-        if (filtros.orden_id) params.orden_id = filtros.orden_id;
-
-        const response = await axios.get(`${apiUrl}/inventario/transacciones/buscar`, {
-          ...getAuthHeaders(),
-          params,
-        });
-
-        const { data, total: totalRecibido } = response.data;
-        setRows((prev) => (acumular ? [...prev, ...data] : data));
-        setTotal(totalRecibido);
-        setModoFiltrado(true);
-        setPage(paginaSolicitada);
-      } catch (error) {
-        console.error(error);
-        if (!acumular) {
-          setRows([]);
-          setTotal(0);
-        }
-      } finally {
-        setLoading(false);
-        setCargandoMas(false);
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [filtros]
-  );
 
   const fetchLocalidades = useCallback(async () => {
     try {
@@ -157,28 +210,22 @@ const TransaccionesI = () => {
   }, []);
 
   useEffect(() => {
-    fetchDefault();
+    cargarTransacciones(FILTROS_INICIALES);
     fetchLocalidades();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [cargarTransacciones, fetchLocalidades]);
 
-  const handleBuscar = () => {
-    fetchFiltrado(1, false);
-  };
+  const handleBuscar = () => cargarTransacciones(filtros);
 
   const handleLimpiarFiltros = () => {
     setFiltros(FILTROS_INICIALES);
-    fetchDefault();
+    cargarTransacciones(FILTROS_INICIALES);
   };
 
-  const handleActualizar = () => {
-    if (modoFiltrado) fetchFiltrado(1, false);
-    else fetchDefault();
-  };
+  // Repite la consulta con el mismo alcance (si ya se había cargado todo, otra vez todo).
+  const handleActualizar = () => cargarTransacciones(filtrosAplicados, cargaCompleta);
 
-  const handleCargarMas = () => {
-    fetchFiltrado(page + 1, true);
-  };
+  // Sin filtros: trae todo el historial (para exportarlo).
+  const handleCargarTodas = () => cargarTransacciones(filtrosAplicados, true);
 
   // Solo enteros positivos: se descartan letras, signos y ceros a la
   // izquierda, así "0", "-5" o "3.5" nunca llegan a filtros.orden_id.
@@ -211,7 +258,9 @@ const TransaccionesI = () => {
     setFiltros((prev) => ({ ...prev, fecha_fin: valor > hoyISO ? hoyISO : valor }));
   };
 
-  const hayMasResultados = modoFiltrado && rows.length < total;
+  const hayMasResultados = rows.length < total;
+  const cargandoBloques = Boolean(progresoCarga);
+  const pctCarga = progresoCarga?.total ? Math.round((progresoCarga.cargadas / progresoCarga.total) * 100) : 0;
 
   return (
     <Box sx={{ p: { xs: 1, sm: 2 }, display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -246,10 +295,26 @@ const TransaccionesI = () => {
         </Stack>
 
         <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center">
-          {modoFiltrado && (
-            <Typography variant="caption" sx={{ color: 'text.secondary', mr: 1 }}>
-              {total} resultado(s) para tu búsqueda
-            </Typography>
+          <Typography variant="caption" sx={{ color: 'text.secondary', mr: 1 }}>
+            {modoFiltrado
+              ? `${fmtNum(total)} resultado(s) para tu búsqueda`
+              : `Mostrando ${fmtNum(rows.length)} de ${fmtNum(total)} movimientos`}
+          </Typography>
+          {!modoFiltrado && hayMasResultados && !cargandoBloques && (
+            <Tooltip title="Carga todo el historial en la tabla, por ejemplo para exportarlo completo." arrow>
+              <span>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  startIcon={<PlaylistAddCheckIcon />}
+                  onClick={handleCargarTodas}
+                  disabled={loading}
+                  sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
+                >
+                  {`Cargar todas (${fmtNum(total)})`}
+                </Button>
+              </span>
+            </Tooltip>
           )}
           <Tooltip title="Vuelve a consultar los datos." arrow>
             <span>
@@ -258,6 +323,7 @@ const TransaccionesI = () => {
                 size="small"
                 startIcon={<RefreshIcon />}
                 onClick={handleActualizar}
+                disabled={loading || cargandoBloques}
                 sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
               >
                 Actualizar
@@ -272,8 +338,8 @@ const TransaccionesI = () => {
         <Stack spacing={2}>
           {!modoFiltrado && (
             <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-              Mostrando los 100 movimientos más recientes. Usa los filtros para buscar en todo
-              el historial.
+              Sin filtros se muestran los {PAGE_SIZE} movimientos más recientes. Al buscar con
+              filtros se cargan todos los resultados.
             </Typography>
           )}
           <Stack direction="row" flexWrap="wrap" gap={2} alignItems="flex-start">
@@ -393,6 +459,24 @@ const TransaccionesI = () => {
         </Stack>
       </Paper>
 
+      {/* ---------- Avance de la carga en bloques ---------- */}
+      {cargandoBloques && (
+        <Paper elevation={2} sx={{ p: 1.5, borderRadius: 3 }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+              Cargando movimientos… {fmtNum(progresoCarga.cargadas)} de {fmtNum(progresoCarga.total)}
+            </Typography>
+            <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+              {pctCarga}%
+            </Typography>
+          </Stack>
+          <LinearProgress variant="determinate" value={pctCarga} sx={{ height: 8, borderRadius: 4 }} />
+          <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 0.75 }}>
+            Ya puedes revisar la tabla; espera a que termine para exportar.
+          </Typography>
+        </Paper>
+      )}
+
       {/* ---------- Resultados ---------- */}
       <DataGridTInventario
         rows={rows}
@@ -401,18 +485,6 @@ const TransaccionesI = () => {
         onColumnVisibilityModelChange={setColumnVisibilityModel}
       />
 
-      {hayMasResultados && (
-        <Box sx={{ display: 'flex', justifyContent: 'center' }}>
-          <Button
-            variant="outlined"
-            onClick={handleCargarMas}
-            disabled={cargandoMas}
-            sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
-          >
-            {cargandoMas ? 'Cargando…' : `Cargar más (${rows.length} de ${total})`}
-          </Button>
-        </Box>
-      )}
     </Box>
   );
 };

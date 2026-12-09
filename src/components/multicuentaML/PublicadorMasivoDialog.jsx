@@ -60,7 +60,7 @@ import FactCheckOutlinedIcon from "@mui/icons-material/FactCheckOutlined";
 import apiUrl from "../../config";
 import { mcGet, mcPost, mensajeError } from "./multicuentaApi";
 import PublicarEnCuentaDialog from "./PublicarEnCuentaDialog";
-import PortadasRefa from "./PortadasRefa"; // [MULTICUENTA-ML]
+import FotosPublicaciones from "./FotosPublicaciones"; // [FOTOS-PUB] reemplaza a Portadas
 import {
   GRID_HEIGHT,
   LOCALE_TEXT_GRID,
@@ -1280,7 +1280,7 @@ const PublicadorMasivoDialog = ({ open, onClose }) => {
           >
             <Tab label="Seleccionar" />
             <Tab label="Lotes" />
-            <Tab label="Portadas" />
+            <Tab label="Fotos de publicaciones" />
           </Tabs>
           <Box sx={{ flex: 1 }} />
           <IconButton onClick={onClose} aria-label="Cerrar">
@@ -1308,7 +1308,7 @@ const PublicadorMasivoDialog = ({ open, onClose }) => {
             )}
             {tab === 1 && <Lotes visible={open && tab === 1} loteInicial={loteNuevo} avisar={avisar} />}
             {tab === 2 && destino && (
-              <PortadasRefa
+              <FotosPublicaciones
                 key={destino}
                 destino={destino}
                 destinoNombre={cuentas.find((c) => String(c.id) === String(destino))?.nombre || "destino"}

@@ -6,6 +6,7 @@ import {
   Box,
   Button,
   GlobalStyles,
+  LinearProgress,
   Paper,
   Stack,
   Tab,
@@ -21,6 +22,7 @@ import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import LockClockOutlinedIcon from '@mui/icons-material/LockClockOutlined';
+import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheck';
 import DataGridE from './DataGridE';
 import ReservasExistencias, { ReservasDrawer } from './ReservasExistencias';
 import CircularProgressWithLabel from './circularProgress';
@@ -34,11 +36,18 @@ const FILTROS_INICIALES = {
   cantidad_max: '',
 };
 
-// Tamaño de página contra /inventario/existencias/buscar. Sin filtros el
-// backend devuelve las existencias con mayor stock primero, así que la
-// primera página son "las 100 existencias con más piezas". El resto se trae
-// bajo demanda con "Cargar más".
+// Tamaño de página contra /inventario/existencias/buscar. Sin filtros se
+// muestran las 100 existencias con más stock (el backend ordena por cantidad).
 const PAGE_SIZE = 100;
+// Con filtros se traen todos los resultados en bloques del máximo que acepta
+// el backend, varios en paralelo.
+const PAGE_SIZE_BLOQUE = 500;
+const PETICIONES_PARALELAS = 3;
+
+const fmtNum = (n) => Number(n || 0).toLocaleString('es-MX');
+
+const hayFiltros = (f) =>
+  Boolean(f.producto.trim() || f.localidad || f.cantidad_min !== '' || f.cantidad_max !== '');
 
 // Solo enteros >= 0 (sin signos, decimales ni letras). Se quitan los ceros a
 // la izquierda pero se permite el "0" solo (ej. buscar existencias en cero).
@@ -59,6 +68,24 @@ const OCULTO_MONTADO = {
   pointerEvents: 'none',
 };
 
+// Una página de /inventario/existencias/buscar con los filtros dados.
+const consultarPagina = (filtrosConsulta, pagina, pageSize) => {
+  const params = { page: pagina, pageSize };
+  if (filtrosConsulta.producto.trim()) params.producto = filtrosConsulta.producto.trim();
+  if (filtrosConsulta.localidad) params.localidad_id = filtrosConsulta.localidad.id;
+  if (filtrosConsulta.cantidad_min !== '') params.cantidad_min = filtrosConsulta.cantidad_min;
+  if (filtrosConsulta.cantidad_max !== '') params.cantidad_max = filtrosConsulta.cantidad_max;
+  return axios
+    .get(`${apiUrl}/inventario/existencias/buscar`, {
+      headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+      params,
+    })
+    .then((r) => ({
+      lista: Array.isArray(r.data?.data) ? r.data.data : [],
+      total: Number(r.data?.total) || 0,
+    }));
+};
+
 const overlayStyle = {
   position: 'fixed',
   inset: 0,
@@ -74,13 +101,17 @@ const Existencias = () => {
   const [loading, setLoading] = useState(true);
   const [localidades, setLocalidades] = useState([]);
   const [filtros, setFiltros] = useState(FILTROS_INICIALES);
-  // Filtros con los que se hizo la última consulta: "Cargar más" y
-  // "Actualizar" reutilizan estos (no lo que esté escrito sin buscar aún).
+  // Filtros de la última consulta: "Actualizar" y "Cargar todas" reutilizan
+  // estos (no lo que esté escrito sin buscar aún).
   const [filtrosAplicados, setFiltrosAplicados] = useState(FILTROS_INICIALES);
   const [modoFiltrado, setModoFiltrado] = useState(false);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [cargandoMas, setCargandoMas] = useState(false);
+  // true si la última consulta trajo (o está trayendo) todos los resultados.
+  const [cargaCompleta, setCargaCompleta] = useState(false);
+  // { cargadas, total } mientras se traen bloques; null si no hay carga en curso.
+  const [progresoCarga, setProgresoCarga] = useState(null);
+  // Descarta respuestas de una consulta vieja si el usuario busca de nuevo.
+  const consultaRef = useRef(0);
   const [subiendoArchivo, setSubiendoArchivo] = useState(false);
   const [progress, setProgress] = useState(0);
   const fileInputRef = useRef(null);
@@ -103,54 +134,80 @@ const Existencias = () => {
   const { user } = useAuthStore();
   const esAdministrador = ['administrador'].includes(user?.rol_descripcion);
 
-  const getAuthHeaders = () => ({
-    headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-  });
+  // Carga una búsqueda. Con filtros (o `todas`) trae todos los resultados en
+  // bloques y los va agregando a la tabla; sin filtros solo los 100 con más stock.
+  const cargarExistencias = useCallback(async (filtrosConsulta, todas = false) => {
+    const idConsulta = ++consultaRef.current;
+    const esVigente = () => idConsulta === consultaRef.current;
+    const cargarTodo = todas || hayFiltros(filtrosConsulta);
+    setLoading(true);
+    setProgresoCarga(null);
 
-  const hayFiltros = (f) =>
-    Boolean(f.producto.trim() || f.localidad || f.cantidad_min !== '' || f.cantidad_max !== '');
-
-  // Consulta paginada. `acumular` indica si la página nueva reemplaza las
-  // filas actuales (búsqueda nueva) o se agrega al final ("Cargar más").
-  const fetchExistencias = useCallback(async (filtrosConsulta, paginaSolicitada, acumular) => {
-    if (acumular) setCargandoMas(true);
-    else setLoading(true);
-
+    let cargadas = 0;
+    let totalReal = 0;
     try {
-      const params = { page: paginaSolicitada, pageSize: PAGE_SIZE };
-      if (filtrosConsulta.producto.trim()) params.producto = filtrosConsulta.producto.trim();
-      if (filtrosConsulta.localidad) params.localidad_id = filtrosConsulta.localidad.id;
-      if (filtrosConsulta.cantidad_min !== '') params.cantidad_min = filtrosConsulta.cantidad_min;
-      if (filtrosConsulta.cantidad_max !== '') params.cantidad_max = filtrosConsulta.cantidad_max;
-
-      const response = await axios.get(`${apiUrl}/inventario/existencias/buscar`, {
-        ...getAuthHeaders(),
-        params,
-      });
-
-      const { data, total: totalRecibido } = response.data;
-      const lista = Array.isArray(data) ? data : [];
-      setRows((prev) => (acumular ? [...prev, ...lista] : lista));
-      setTotal(Number(totalRecibido) || 0);
-      setPage(paginaSolicitada);
+      const primera = await consultarPagina(filtrosConsulta, 1, cargarTodo ? PAGE_SIZE_BLOQUE : PAGE_SIZE);
+      if (!esVigente()) return;
+      const vistos = new Set(primera.lista.map((r) => r.id));
+      cargadas = primera.lista.length;
+      totalReal = primera.total;
+      setRows(primera.lista);
+      setTotal(totalReal);
       setFiltrosAplicados(filtrosConsulta);
       setModoFiltrado(hayFiltros(filtrosConsulta));
+      setCargaCompleta(cargarTodo);
+      setLoading(false);
+      if (!cargarTodo || cargadas >= totalReal) return;
+
+      setProgresoCarga({ cargadas, total: totalReal });
+      const totalPaginas = Math.ceil(totalReal / PAGE_SIZE_BLOQUE);
+      for (let inicio = 2; inicio <= totalPaginas; inicio += PETICIONES_PARALELAS) {
+        const paginas = [];
+        for (let p = inicio; p < inicio + PETICIONES_PARALELAS && p <= totalPaginas; p += 1) paginas.push(p);
+        const resultados = await Promise.all(
+          paginas.map((p) => consultarPagina(filtrosConsulta, p, PAGE_SIZE_BLOQUE))
+        );
+        if (!esVigente()) return;
+        // Sin duplicados por si el inventario cambia entre bloques.
+        const nuevas = [];
+        resultados.forEach(({ lista }) =>
+          lista.forEach((fila) => {
+            if (!vistos.has(fila.id)) {
+              vistos.add(fila.id);
+              nuevas.push(fila);
+            }
+          })
+        );
+        cargadas += nuevas.length;
+        setRows((prev) => [...prev, ...nuevas]);
+        setProgresoCarga({ cargadas, total: totalReal });
+      }
     } catch (error) {
       console.error(error);
-      if (!acumular) {
+      if (!esVigente()) return;
+      if (cargadas === 0) {
         setRows([]);
         setTotal(0);
+        Swal.fire({
+          title: 'Error',
+          text: 'No se pudieron consultar las existencias.',
+          icon: 'error',
+          timer: 5000,
+          showCloseButton: true,
+        });
+      } else {
+        Swal.fire({
+          title: 'Carga incompleta',
+          text: `Se cargaron ${fmtNum(cargadas)} de ${fmtNum(totalReal)} existencias. Usa "Actualizar" para intentar de nuevo.`,
+          icon: 'warning',
+          showCloseButton: true,
+        });
       }
-      Swal.fire({
-        title: 'Error',
-        text: 'No se pudieron consultar las existencias.',
-        icon: 'error',
-        timer: 5000,
-        showCloseButton: true,
-      });
     } finally {
-      setLoading(false);
-      setCargandoMas(false);
+      if (esVigente()) {
+        setLoading(false);
+        setProgresoCarga(null);
+      }
     }
   }, []);
 
@@ -164,19 +221,20 @@ const Existencias = () => {
   }, []);
 
   useEffect(() => {
-    fetchExistencias(FILTROS_INICIALES, 1, false);
+    cargarExistencias(FILTROS_INICIALES);
     fetchLocalidades();
-  }, [fetchExistencias, fetchLocalidades]);
+  }, [cargarExistencias, fetchLocalidades]);
 
-  const handleBuscar = () => fetchExistencias(filtros, 1, false);
+  const handleBuscar = () => cargarExistencias(filtros);
 
   const handleLimpiarFiltros = () => {
     setFiltros(FILTROS_INICIALES);
-    fetchExistencias(FILTROS_INICIALES, 1, false);
+    cargarExistencias(FILTROS_INICIALES);
   };
 
+  // Repite la consulta con el mismo alcance (si ya se habían cargado todas, otra vez todas).
   const handleActualizar = () => {
-    fetchExistencias(filtrosAplicados, 1, false);
+    cargarExistencias(filtrosAplicados, cargaCompleta);
     if (reservasVisitada) setRecargaReservas((n) => n + 1);
   };
 
@@ -192,7 +250,8 @@ const Existencias = () => {
     cambiarTab(1);
   };
 
-  const handleCargarMas = () => fetchExistencias(filtrosAplicados, page + 1, true);
+  // Sin filtros: trae el inventario completo (para exportarlo).
+  const handleCargarTodas = () => cargarExistencias(filtrosAplicados, true);
 
   const handleEnter = (e) => {
     if (e.key === 'Enter') handleBuscar();
@@ -239,7 +298,7 @@ const Existencias = () => {
           icon: 'success',
           confirmButtonText: 'Aceptar',
         });
-        fetchExistencias(filtrosAplicados, 1, false);
+        cargarExistencias(filtrosAplicados, cargaCompleta);
       }
     } catch (error) {
       clearInterval(interval);
@@ -256,6 +315,8 @@ const Existencias = () => {
   };
 
   const hayMasResultados = rows.length < total;
+  const cargandoBloques = Boolean(progresoCarga);
+  const pctCarga = progresoCarga?.total ? Math.round((progresoCarga.cargadas / progresoCarga.total) * 100) : 0;
 
   return (
     <Box sx={{ p: { xs: 1, sm: 2 }, display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -304,9 +365,28 @@ const Existencias = () => {
         <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center">
           {tab === 0 && <Typography variant="caption" sx={{ color: 'text.secondary', mr: 1 }}>
             {modoFiltrado
-              ? `${total} resultado(s) para tu búsqueda`
-              : `${total} existencias en total`}
+              ? `${fmtNum(total)} resultado(s) para tu búsqueda`
+              : `Mostrando ${fmtNum(rows.length)} de ${fmtNum(total)} existencias`}
           </Typography>}
+          {tab === 0 && !modoFiltrado && hayMasResultados && !cargandoBloques && (
+            <Tooltip
+              title="Carga todo el inventario en la tabla, por ejemplo para exportarlo completo."
+              arrow
+            >
+              <span>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  startIcon={<PlaylistAddCheckIcon />}
+                  onClick={handleCargarTodas}
+                  disabled={loading}
+                  sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
+                >
+                  {`Cargar todas (${fmtNum(total)})`}
+                </Button>
+              </span>
+            </Tooltip>
+          )}
           {esAdministrador && tab === 0 && (
             <>
               <input
@@ -339,6 +419,7 @@ const Existencias = () => {
                 size="small"
                 startIcon={<RefreshIcon />}
                 onClick={handleActualizar}
+                disabled={loading || cargandoBloques}
                 sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
               >
                 Actualizar
@@ -356,8 +437,8 @@ const Existencias = () => {
         <Stack spacing={2}>
           {!modoFiltrado && (
             <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-              Mostrando las existencias con mayor stock ({PAGE_SIZE} por página). Usa los
-              filtros para buscar en todo el inventario.
+              Sin filtros se muestran las {PAGE_SIZE} existencias con mayor stock. Al buscar
+              con filtros se cargan todos los resultados.
             </Typography>
           )}
           <Stack direction="row" flexWrap="wrap" gap={2} alignItems="flex-start">
@@ -430,6 +511,24 @@ const Existencias = () => {
         </Stack>
       </Paper>
 
+      {/* ---------- Avance de la carga en bloques ---------- */}
+      {cargandoBloques && (
+        <Paper elevation={2} sx={{ p: 1.5, borderRadius: 3 }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+              Cargando existencias… {fmtNum(progresoCarga.cargadas)} de {fmtNum(progresoCarga.total)}
+            </Typography>
+            <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+              {pctCarga}%
+            </Typography>
+          </Stack>
+          <LinearProgress variant="determinate" value={pctCarga} sx={{ height: 8, borderRadius: 4 }} />
+          <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 0.75 }}>
+            Ya puedes revisar la tabla; espera a que termine para exportar.
+          </Typography>
+        </Paper>
+      )}
+
       {/* ---------- Resultados ---------- */}
       <DataGridE
         rows={rows}
@@ -438,19 +537,6 @@ const Existencias = () => {
         onColumnVisibilityModelChange={setColumnVisibilityModel}
         onVerReservas={setFilaReservas}
       />
-
-      {hayMasResultados && (
-        <Box sx={{ display: 'flex', justifyContent: 'center' }}>
-          <Button
-            variant="outlined"
-            onClick={handleCargarMas}
-            disabled={cargandoMas || loading}
-            sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
-          >
-            {cargandoMas ? 'Cargando…' : `Cargar más (${rows.length} de ${total})`}
-          </Button>
-        </Box>
-      )}
       </Box>
       )}
 

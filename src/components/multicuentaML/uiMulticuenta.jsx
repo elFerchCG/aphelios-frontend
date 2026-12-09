@@ -15,6 +15,11 @@ export const LOCALE_TEXT_GRID = {
   toolbarFiltersTooltipShow: "Mostrar filtros",
   footerTotalVisibleRows: (visibleCount, totalCount) => `${visibleCount} de ${totalCount}`,
   footerPaginationRowsPerPage: "Filas por página",
+  // Versiones de x-data-grid v7 que aún leen la etiqueta de MUI TablePagination
+  MuiTablePagination: {
+    labelRowsPerPage: "Filas por página",
+    labelDisplayedRows: ({ from, to, count }) => `${from}–${to} de ${count !== -1 ? count.toLocaleString("es-MX") : `más de ${to}`}`,
+  },
   paginationDisplayedRows: ({ from, to, count }) => `${from}–${to} de ${count !== -1 ? count.toLocaleString("es-MX") : `más de ${to}`}`, // [STOCK-VISUAL]
 };
 
